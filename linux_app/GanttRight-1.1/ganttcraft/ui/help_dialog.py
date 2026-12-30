@@ -237,8 +237,9 @@ class HelpDialog(QDialog):
             ),
             (
                 "Task Constraints",
-                "Supports ASAP, ALAP, Must Start On (MSO), Must Finish On (MFO), Start No Earlier/Later Than "
-                "(SNET/SNLT), and Finish No Earlier/Later Than (FNET/FNLT).",
+                "Supports As Soon As Possible (ASAP), As Late As Possible (ALAP), Must Start On (MSO), "
+                "Must Finish On (MFO), Start No Earlier Than (SNET), Start No Later Than (SNLT), "
+                "Finish No Earlier Than (FNET), and Finish No Later Than (FNLT).",
             ),
             (
                 "Grouped Multi-Level Undo for Leveling",

@@ -42,10 +42,23 @@ from ..core.commands import (
     AssignResourceCommand,
     CommandStack,
     DeleteTaskCommand,
+    EditAssignmentCommand,
     EditTaskFieldCommand,
+    RemoveAssignmentCommand,
     RemoveDependencyCommand,
 )
-from ..core.models import Assignment, Dependency, LinkType, Project, Resource, ResourceType, Task, get_baseline_label
+from ..core.models import (
+    MAX_TASK_RESOURCES,
+    Assignment,
+    ConstraintType,
+    Dependency,
+    LinkType,
+    Project,
+    Resource,
+    ResourceType,
+    Task,
+    get_baseline_label,
+)
 from ..core.scheduler import Scheduler, clear_leveling_delays, level_resources
 from ..io.config_store import (
     COLUMN_LABELS,
@@ -256,6 +269,7 @@ class MainWindow(QMainWindow):
         pane.duration_edited.connect(self._on_inspector_duration_edited)
         pane.remove_link_requested.connect(self._on_inspector_remove_link)
         pane.assign_resource_requested.connect(self._on_inspector_assign_resource)
+        pane.update_assignment_requested.connect(self._on_inspector_update_assignment)
         pane.remove_assignment_requested.connect(self._on_inspector_remove_assignment)
         return pane
 
@@ -263,7 +277,19 @@ class MainWindow(QMainWindow):
         task = self.project.get_task(task_id)
         if task is None or getattr(task, field_name, None) == value:
             return
-        self.commands.push(EditTaskFieldCommand(task_id, field_name, value), self.project)
+        if field_name == "constraint_type" and isinstance(value, ConstraintType):
+            with self.commands.group("Change Task Constraint", self.project):
+                self.commands.push(EditTaskFieldCommand(task_id, "constraint_type", value), self.project)
+                if not value.requires_date:
+                    if task.constraint_date is not None:
+                        self.commands.push(EditTaskFieldCommand(task_id, "constraint_date", None), self.project)
+                elif task.constraint_date is None:
+                    use_finish = value in (ConstraintType.MFO, ConstraintType.FNET, ConstraintType.FNLT)
+                    fallback = task.early_finish if use_finish else task.early_start
+                    seed_dt = fallback or self.project.start_date
+                    self.commands.push(EditTaskFieldCommand(task_id, "constraint_date", seed_dt), self.project)
+        else:
+            self.commands.push(EditTaskFieldCommand(task_id, field_name, value), self.project)
         self.refresh_all()
 
     def _on_inspector_duration_edited(self, task_id: int, mins: int, is_milestone: bool) -> None:
@@ -281,19 +307,56 @@ class MainWindow(QMainWindow):
         self.refresh_all()
 
     def _on_inspector_assign_resource(self, task_id: int, resource_id: int, units: float) -> None:
-        if any(a.task_id == task_id and a.resource_id == resource_id for a in self.project.assignments):
+        existing = next(
+            (a for a in self.project.assignments if a.task_id == task_id and a.resource_id == resource_id),
+            None,
+        )
+        clamped_units = max(0.05, min(10.0, float(units)))
+        if existing is not None:
+            self.commands.push(
+                EditAssignmentCommand(existing.id, new_units=clamped_units),
+                self.project,
+            )
+            self.refresh_all()
+            return
+        if len(self.project.task_assignments(task_id)) >= MAX_TASK_RESOURCES:
+            self.statusBar().showMessage(
+                f"Maximum of {MAX_TASK_RESOURCES} resources per task reached.", 4000
+            )
             return
         asn = Assignment(
             id=self.project.allocate_assignment_id(),
             task_id=task_id,
             resource_id=resource_id,
-            units=units,
+            units=clamped_units,
         )
         self.commands.push(AssignResourceCommand(asn), self.project)
         self.refresh_all()
 
+    def _on_inspector_update_assignment(self, assignment_id: int, resource_id: int, units: float) -> None:
+        target = next((a for a in self.project.assignments if a.id == assignment_id), None)
+        if target is None:
+            return
+        if resource_id != target.resource_id and any(
+            a.task_id == target.task_id and a.resource_id == resource_id and a.id != assignment_id
+            for a in self.project.assignments
+        ):
+            self.statusBar().showMessage("Resource is already assigned to this task.", 3500)
+            self.refresh_all()
+            return
+        clamped_units = max(0.05, min(10.0, float(units)))
+        if target.resource_id == resource_id and abs(target.units - clamped_units) < 0.0001:
+            return
+        self.commands.push(
+            EditAssignmentCommand(assignment_id, new_resource_id=resource_id, new_units=clamped_units),
+            self.project,
+        )
+        self.refresh_all()
+
     def _on_inspector_remove_assignment(self, assignment_id: int) -> None:
-        self.project.assignments = [a for a in self.project.assignments if a.id != assignment_id]
+        if not any(a.id == assignment_id for a in self.project.assignments):
+            return
+        self.commands.push(RemoveAssignmentCommand(assignment_id), self.project)
         self.refresh_all()
 
     def _set_inspector_open(self, visible: bool) -> None:
@@ -376,7 +439,7 @@ class MainWindow(QMainWindow):
                     names.append(res.initials or res.name)
             return ", ".join(names)
         if col_id == "constraint":
-            return task.constraint_type.value
+            return task.constraint_type.label
         return ""
 
     def refresh_all(self) -> None:

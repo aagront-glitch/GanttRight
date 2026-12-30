@@ -28,6 +28,7 @@ import {
   createDefaultFileSettings,
   createDefaultRibbon,
   getBaselineLabel,
+  MAX_TASK_RESOURCES,
   THEME_TOKENS,
   type AppSettings,
   type BaselineRecord,
@@ -432,12 +433,25 @@ export default function App() {
   };
 
   const handleAssignResource = (taskId: number, resourceId: number, units: number) => {
+    const existing = project.assignments.find(
+      (a) => a.taskId === taskId && a.resourceId === resourceId
+    );
+    if (existing) {
+      handleUpdateAssignment(existing.id, { units });
+      return;
+    }
+    const taskCount = project.assignments.filter((a) => a.taskId === taskId).length;
+    if (taskCount >= MAX_TASK_RESOURCES) {
+      notify(`Maximum of ${MAX_TASK_RESOURCES} resources per task reached`);
+      return;
+    }
     const id = project.nextAssignmentId;
+    const clampedUnits = Math.max(0.05, Math.min(10, units));
     execCommand({
       label: 'Assign resource',
       apply: (p) => ({
         ...p,
-        assignments: [...p.assignments, { id, taskId, resourceId, units, contour: 'flat' }],
+        assignments: [...p.assignments, { id, taskId, resourceId, units: clampedUnits, contour: 'flat' }],
         nextAssignmentId: p.nextAssignmentId + 1,
       }),
       revert: (p) => ({
@@ -446,6 +460,65 @@ export default function App() {
       }),
     });
     notify('Resource assigned');
+  };
+
+  const handleUpdateAssignment = (
+    assignmentId: number,
+    patch: { resourceId?: number; units?: number }
+  ) => {
+    const prev = project.assignments.find((a) => a.id === assignmentId);
+    if (!prev) return;
+    if (
+      patch.resourceId !== undefined &&
+      patch.resourceId !== prev.resourceId &&
+      project.assignments.some(
+        (a) => a.taskId === prev.taskId && a.resourceId === patch.resourceId && a.id !== assignmentId
+      )
+    ) {
+      notify('Resource is already assigned to this task');
+      return;
+    }
+    const nextPatch = {
+      resourceId: patch.resourceId ?? prev.resourceId,
+      units: patch.units !== undefined ? Math.max(0.05, Math.min(10, patch.units)) : prev.units,
+    };
+    if (nextPatch.resourceId === prev.resourceId && Math.abs(nextPatch.units - prev.units) < 0.0001) {
+      return;
+    }
+    execCommand({
+      label: 'Edit resource assignment',
+      apply: (p) => ({
+        ...p,
+        assignments: p.assignments.map((a) =>
+          a.id === assignmentId ? { ...a, ...nextPatch } : a
+        ),
+      }),
+      revert: (p) => ({
+        ...p,
+        assignments: p.assignments.map((a) =>
+          a.id === assignmentId ? { ...a, resourceId: prev.resourceId, units: prev.units } : a
+        ),
+      }),
+    });
+  };
+
+  const handleRemoveAssignment = (assignmentId: number) => {
+    const idx = project.assignments.findIndex((a) => a.id === assignmentId);
+    if (idx < 0) return;
+    const removed = project.assignments[idx];
+    execCommand({
+      label: 'Remove resource assignment',
+      apply: (p) => ({
+        ...p,
+        assignments: p.assignments.filter((a) => a.id !== assignmentId),
+      }),
+      revert: (p) => {
+        const next = [...p.assignments];
+        next.splice(Math.max(0, Math.min(idx, next.length)), 0, removed);
+        return { ...p, assignments: next };
+      },
+    });
+    notify('Resource removed');
   };
 
   const handleSaveLocal = (customTitle?: string) => {
@@ -850,6 +923,8 @@ export default function App() {
           onAddLink={handleAddLink}
           onRemoveLink={handleRemoveLink}
           onAssignResource={handleAssignResource}
+          onUpdateAssignment={handleUpdateAssignment}
+          onRemoveAssignment={handleRemoveAssignment}
         />
       ) : (
         <OtherViews

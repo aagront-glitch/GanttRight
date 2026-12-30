@@ -112,9 +112,9 @@ const SCHEDULING_TOPICS: HelpTopic[] = [
   {
     id: 'sched_constraints',
     section: 'scheduling',
-    title: 'Task constraints (ASAP through FNLT)',
-    body: 'Supports ASAP, ALAP, Must Start On (MSO), Must Finish On (MFO), Start No Earlier/Later Than (SNET/SNLT), and Finish No Earlier/Later Than (FNET/FNLT).',
-    keywords: 'constraint asap alap mso mfo snet snlt fnet fnlt',
+    title: 'Task constraints (all 8 types)',
+    body: 'Supports As Soon As Possible (ASAP), As Late As Possible (ALAP), Must Start On (MSO), Must Finish On (MFO), Start No Earlier Than (SNET), Start No Later Than (SNLT), Finish No Earlier Than (FNET), and Finish No Later Than (FNLT).',
+    keywords: 'constraint as soon as possible as late as possible must start finish earlier later asap alap mso mfo snet snlt fnet fnlt',
   },
   {
     id: 'sched_undo',

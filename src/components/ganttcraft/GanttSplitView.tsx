@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { Plus, X } from 'lucide-react';
 import {
   addWorkingDaysToDate,
   fmtShortDate,
@@ -6,10 +7,14 @@ import {
 } from '../../ganttcraft/scheduler';
 import {
   ALL_COLUMNS,
+  CONSTRAINT_LABELS,
+  constraintRequiresDate,
   createDefaultFileSettings,
   daysToUnit,
   durationUnitSuffix,
+  formatConstraintLabel,
   formatDuration,
+  MAX_TASK_RESOURCES,
   resolveTableFontCss,
   unitToDays,
   type ConstraintType,
@@ -35,6 +40,8 @@ interface GanttSplitViewProps {
   onAddLink: (predId: number, succId: number, linkType: LinkType, lagDays?: number) => void;
   onRemoveLink: (succId: number, predId: number) => void;
   onAssignResource: (taskId: number, resourceId: number, units: number) => void;
+  onUpdateAssignment: (assignmentId: number, patch: { resourceId?: number; units?: number }) => void;
+  onRemoveAssignment: (assignmentId: number) => void;
 }
 
 const HEADER_H = 44;
@@ -52,9 +59,13 @@ export function GanttSplitView({
   onAddLink,
   onRemoveLink,
   onAssignResource,
+  onUpdateAssignment,
+  onRemoveAssignment,
 }: GanttSplitViewProps) {
   const [dragPredId, setDragPredId] = useState<number | null>(null);
   const [dragPoint, setDragPoint] = useState<{ x: number; y: number } | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<'general' | 'resources'>('general');
+  const [resourceRowCounts, setResourceRowCounts] = useState<Record<number, number>>({});
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const rowH = Math.max(26, Math.min(44, fileSettings.rowHeight || 32));
@@ -291,8 +302,12 @@ export function GanttSplitView({
         );
       case 'constraint':
         return (
-          <td key={colId} className="px-2 border-b border-r font-mono text-[10.5px]" style={{ ...borderStyle, color: tokens.muted }}>
-            {task.constraintType}
+          <td
+            key={colId}
+            className="px-2 border-b border-r text-[10.5px] whitespace-nowrap"
+            style={{ ...borderStyle, color: tokens.muted }}
+          >
+            {formatConstraintLabel(task.constraintType)}
           </td>
         );
     }
@@ -845,165 +860,388 @@ export function GanttSplitView({
       </div>
 
       {/* Collapsible Task Inspector Pane */}
-      {showInspector && selectedTask && (
-        <aside
-          className="w-72 shrink-0 border-l p-4 overflow-auto space-y-4"
-          style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
-        >
-          <div>
-            <div className="text-[11px] font-mono" style={{ color: tokens.muted }}>
-              Task #{selectedTask.id} · WBS {selectedTask.wbs}
-            </div>
-            <div className="text-sm font-semibold mt-0.5">{selectedTask.name}</div>
-          </div>
+      {showInspector && selectedTask && (() => {
+        const taskAssignments = project.assignments.filter((a) => a.taskId === selectedTask.id);
+        const minRows = Math.max(3, Math.min(MAX_TASK_RESOURCES, taskAssignments.length));
+        const visibleRows = Math.max(
+          minRows,
+          Math.min(MAX_TASK_RESOURCES, resourceRowCounts[selectedTask.id] ?? 3)
+        );
+        const assignedResourceIds = new Set(taskAssignments.map((a) => a.resourceId));
+        const canAddRow = visibleRows < MAX_TASK_RESOURCES;
+        const atResourceCap = taskAssignments.length >= MAX_TASK_RESOURCES;
 
-          <div className="space-y-2.5 text-xs">
-            <label className="block space-y-1">
-              <span style={{ color: tokens.muted }}>Name</span>
-              <input
-                value={selectedTask.name}
-                onChange={(e) => onEditTask(selectedTask.id, { name: e.target.value })}
-                className="w-full px-2.5 py-1.5 border rounded"
-                style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block space-y-1">
-                <span style={{ color: tokens.muted }}>Duration ({durSuffix})</span>
-                <input
-                  type="number"
-                  min={0}
-                  step={fileSettings.durationUnit === 'weeks' ? 0.2 : fileSettings.durationUnit === 'days' ? 0.5 : 1}
-                  disabled={selectedTask.summary}
-                  value={daysToUnit(selectedTask.durationDays, fileSettings.durationUnit, wt)}
-                  onChange={(e) => {
-                    const num = Math.max(0, Number(e.target.value) || 0);
-                    const days = Math.round(unitToDays(num, fileSettings.durationUnit, wt) * 100) / 100;
-                    onEditTask(selectedTask.id, {
-                      durationDays: days,
-                      milestone: days === 0,
-                    });
-                  }}
-                  className="w-full px-2 py-1.5 border rounded font-mono tabular-nums"
-                  style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span style={{ color: tokens.muted }}>Priority</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={1000}
-                  step={50}
-                  value={selectedTask.priority}
-                  onChange={(e) =>
-                    onEditTask(selectedTask.id, {
-                      priority: Math.max(0, Math.min(1000, Number(e.target.value) || 500)),
-                    })
-                  }
-                  className="w-full px-2 py-1.5 border rounded font-mono tabular-nums"
-                  style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
-                />
-              </label>
+        return (
+          <aside
+            className="w-80 shrink-0 border-l flex flex-col overflow-hidden"
+            style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
+          >
+            {/* Pinned Task Header */}
+            <div className="px-4 pt-3.5 pb-2.5 shrink-0">
+              <div className="text-[11px] font-mono" style={{ color: tokens.muted }}>
+                Task #{selectedTask.id} · WBS {selectedTask.wbs}
+              </div>
+              <div className="text-sm font-semibold mt-0.5 leading-snug">{selectedTask.name}</div>
             </div>
 
-            <label className="block space-y-1">
-              <span style={{ color: tokens.muted }}>Constraint</span>
-              <select
-                value={selectedTask.constraintType}
-                onChange={(e) =>
-                  onEditTask(selectedTask.id, { constraintType: e.target.value as ConstraintType })
-                }
-                className="w-full px-2 py-1.5 border rounded"
-                style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
-              >
-                {['ASAP', 'ALAP', 'MSO', 'MFO', 'SNET', 'SNLT', 'FNET', 'FNLT'].map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </label>
-
-            <div className="pt-1 border-t space-y-1" style={{ borderColor: tokens.border }}>
-              <div className="font-semibold">Schedule Dates</div>
-              <div className="flex justify-between font-mono text-[11px] tabular-nums">
-                <span style={{ color: tokens.muted }}>Start:</span>
-                <span>{fmtShortDate(project.startDate, selectedTask.earlyStartDay, project.holidays, wt.workingWeekdays)}</span>
-              </div>
-              <div className="flex justify-between font-mono text-[11px] tabular-nums">
-                <span style={{ color: tokens.muted }}>Finish:</span>
-                <span>{fmtShortDate(project.startDate, selectedTask.earlyFinishDay, project.holidays, wt.workingWeekdays)}</span>
-              </div>
-              <div className="flex justify-between font-mono text-[11px] tabular-nums">
-                <span style={{ color: tokens.muted }}>Total Slack:</span>
-                <span style={{ color: selectedTask.critical ? colCritBar : tokens.text }}>
-                  {formatDuration(selectedTask.totalSlackDays, fileSettings.durationUnit, wt)}
-                </span>
-              </div>
+            {/* Tab Bar */}
+            <div
+              className="flex border-b px-2 shrink-0 text-xs font-medium"
+              style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+              role="tablist"
+              aria-label="Task Information Tabs"
+            >
+              {([
+                { id: 'general' as const, label: 'General' },
+                { id: 'resources' as const, label: `Resources (${taskAssignments.length})` },
+              ]).map((tab) => {
+                const active = inspectorTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setInspectorTab(tab.id)}
+                    className="px-3 py-2 cursor-pointer transition-colors border-b-2 -mb-px"
+                    style={{
+                      borderColor: active ? tokens.accent : 'transparent',
+                      color: active ? tokens.accent : tokens.muted,
+                      fontWeight: active ? 600 : 500,
+                      background: active ? tokens.surface : 'transparent',
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="pt-2 border-t space-y-1.5" style={{ borderColor: tokens.border }}>
-              <div className="font-semibold">Predecessors</div>
-              {selectedTask.dependencies.length === 0 ? (
-                <div className="text-[11px]" style={{ color: tokens.muted }}>
-                  Drag from another Gantt bar onto this bar to link.
+            {inspectorTab === 'general' ? (
+              <div className="flex-1 overflow-auto p-4 space-y-2.5 text-xs">
+                <label className="block space-y-1">
+                  <span style={{ color: tokens.muted }}>Name</span>
+                  <input
+                    value={selectedTask.name}
+                    onChange={(e) => onEditTask(selectedTask.id, { name: e.target.value })}
+                    className="w-full px-2.5 py-1.5 border rounded"
+                    style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span style={{ color: tokens.muted }}>Duration ({durSuffix})</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={fileSettings.durationUnit === 'weeks' ? 0.2 : fileSettings.durationUnit === 'days' ? 0.5 : 1}
+                      disabled={selectedTask.summary}
+                      value={daysToUnit(selectedTask.durationDays, fileSettings.durationUnit, wt)}
+                      onChange={(e) => {
+                        const num = Math.max(0, Number(e.target.value) || 0);
+                        const days = Math.round(unitToDays(num, fileSettings.durationUnit, wt) * 100) / 100;
+                        onEditTask(selectedTask.id, {
+                          durationDays: days,
+                          milestone: days === 0,
+                        });
+                      }}
+                      className="w-full px-2 py-1.5 border rounded font-mono tabular-nums"
+                      style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span style={{ color: tokens.muted }}>Priority</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000}
+                      step={50}
+                      value={selectedTask.priority}
+                      onChange={(e) =>
+                        onEditTask(selectedTask.id, {
+                          priority: Math.max(0, Math.min(1000, Number(e.target.value) || 500)),
+                        })
+                      }
+                      className="w-full px-2 py-1.5 border rounded font-mono tabular-nums"
+                      style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+                    />
+                  </label>
                 </div>
-              ) : (
-                selectedTask.dependencies.map((d) => (
-                  <div key={d.predecessorId} className="flex items-center justify-between text-[11px]">
-                    <span className="font-mono">
-                      #{d.predecessorId} · {d.linkType}
-                      {d.lagDays ? ` (${d.lagDays > 0 ? '+' : ''}${d.lagDays}d)` : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveLink(selectedTask.id, d.predecessorId)}
-                      className="text-red-600 hover:underline cursor-pointer"
-                    >
-                      Remove
-                    </button>
+
+                <label className="block space-y-1">
+                  <span style={{ color: tokens.muted }}>Constraint</span>
+                  <select
+                    value={selectedTask.constraintType}
+                    onChange={(e) => {
+                      const nextType = e.target.value as ConstraintType;
+                      if (!constraintRequiresDate(nextType)) {
+                        onEditTask(selectedTask.id, {
+                          constraintType: nextType,
+                          constraintDate: undefined,
+                        });
+                      } else {
+                        const useFinish = nextType === 'MFO' || nextType === 'FNET' || nextType === 'FNLT';
+                        const defaultDate = addWorkingDaysToDate(
+                          project.startDate,
+                          useFinish ? selectedTask.earlyFinishDay : selectedTask.earlyStartDay,
+                          project.holidays,
+                          wt.workingWeekdays
+                        )
+                          .toISOString()
+                          .slice(0, 10);
+                        onEditTask(selectedTask.id, {
+                          constraintType: nextType,
+                          constraintDate: selectedTask.constraintDate || defaultDate,
+                        });
+                      }
+                    }}
+                    className="w-full px-2 py-1.5 border rounded"
+                    style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+                  >
+                    {(['ASAP', 'ALAP', 'MSO', 'MFO', 'SNET', 'SNLT', 'FNET', 'FNLT'] as ConstraintType[]).map((c) => (
+                      <option key={c} value={c}>{CONSTRAINT_LABELS[c]}</option>
+                    ))}
+                  </select>
+                </label>
+
+                {(() => {
+                  const needsDate = constraintRequiresDate(selectedTask.constraintType);
+                  return (
+                    <label className="block space-y-1">
+                      <span style={{ color: tokens.muted, opacity: needsDate ? 1 : 0.6 }}>
+                        Constraint Date
+                      </span>
+                      <input
+                        type="date"
+                        value={needsDate ? (selectedTask.constraintDate ?? '') : ''}
+                        disabled={!needsDate}
+                        onChange={(e) =>
+                          onEditTask(selectedTask.id, {
+                            constraintDate: e.target.value || undefined,
+                          })
+                        }
+                        className={`w-full px-2 py-1.5 border rounded font-mono text-[11px] ${
+                          needsDate ? '' : 'opacity-50 cursor-not-allowed'
+                        }`}
+                        style={{
+                          borderColor: tokens.border,
+                          background: needsDate ? tokens.surfaceAlt : tokens.ribbonBg,
+                          color: needsDate ? tokens.text : tokens.muted,
+                        }}
+                      />
+                    </label>
+                  );
+                })()}
+
+                <div className="pt-1 border-t space-y-1" style={{ borderColor: tokens.border }}>
+                  <div className="font-semibold">Schedule Dates</div>
+                  <div className="flex justify-between font-mono text-[11px] tabular-nums">
+                    <span style={{ color: tokens.muted }}>Start:</span>
+                    <span>{fmtShortDate(project.startDate, selectedTask.earlyStartDay, project.holidays, wt.workingWeekdays)}</span>
                   </div>
-                ))
-              )}
-            </div>
+                  <div className="flex justify-between font-mono text-[11px] tabular-nums">
+                    <span style={{ color: tokens.muted }}>Finish:</span>
+                    <span>{fmtShortDate(project.startDate, selectedTask.earlyFinishDay, project.holidays, wt.workingWeekdays)}</span>
+                  </div>
+                  <div className="flex justify-between font-mono text-[11px] tabular-nums">
+                    <span style={{ color: tokens.muted }}>Total Slack:</span>
+                    <span style={{ color: selectedTask.critical ? colCritBar : tokens.text }}>
+                      {formatDuration(selectedTask.totalSlackDays, fileSettings.durationUnit, wt)}
+                    </span>
+                  </div>
+                </div>
 
-            <div className="pt-2 border-t space-y-1.5" style={{ borderColor: tokens.border }}>
-              <div className="font-semibold">Assign Resource</div>
-              <select
-                defaultValue=""
-                onChange={(e) => {
-                  const rid = Number(e.target.value);
-                  if (rid > 0) {
-                    onAssignResource(selectedTask.id, rid, 1.0);
-                    e.target.value = '';
-                  }
-                }}
-                className="w-full px-2 py-1.5 border rounded"
-                style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
-              >
-                <option value="">+ Assign resource (100%)...</option>
-                {project.resources.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} ({r.type})
-                  </option>
-                ))}
-              </select>
-            </div>
+                <div className="pt-2 border-t space-y-1.5" style={{ borderColor: tokens.border }}>
+                  <div className="font-semibold">Predecessors</div>
+                  {selectedTask.dependencies.length === 0 ? (
+                    <div className="text-[11px]" style={{ color: tokens.muted }}>
+                      Drag from another Gantt bar onto this bar to link.
+                    </div>
+                  ) : (
+                    selectedTask.dependencies.map((d) => (
+                      <div key={d.predecessorId} className="flex items-center justify-between text-[11px]">
+                        <span className="font-mono">
+                          #{d.predecessorId} · {d.linkType}
+                          {d.lagDays ? ` (${d.lagDays > 0 ? '+' : ''}${d.lagDays}d)` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveLink(selectedTask.id, d.predecessorId)}
+                          className="text-red-600 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
 
-            <label className="block space-y-1 pt-2 border-t" style={{ borderColor: tokens.border }}>
-              <span style={{ color: tokens.muted }}>Notes</span>
-              <textarea
-                rows={3}
-                value={selectedTask.notes}
-                onChange={(e) => onEditTask(selectedTask.id, { notes: e.target.value })}
-                className="w-full px-2.5 py-1.5 border rounded resize-none"
-                style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
-              />
-            </label>
-          </div>
-        </aside>
-      )}
+                <label className="block space-y-1 pt-2 border-t" style={{ borderColor: tokens.border }}>
+                  <span style={{ color: tokens.muted }}>Notes</span>
+                  <textarea
+                    rows={3}
+                    value={selectedTask.notes}
+                    onChange={(e) => onEditTask(selectedTask.id, { notes: e.target.value })}
+                    className="w-full px-2.5 py-1.5 border rounded resize-none"
+                    style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+                  />
+                </label>
+              </div>
+            ) : (
+              <div className="flex-1 overflow-auto p-3.5 flex flex-col gap-3 text-xs">
+                <div className="flex items-center justify-between px-0.5">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold" style={{ color: tokens.muted }}>
+                    <span className="w-4 text-right font-mono">#</span>
+                    <span>Resource</span>
+                  </div>
+                  <span className="text-[11px] font-mono tabular-nums" style={{ color: tokens.muted }}>
+                    {taskAssignments.length} / {MAX_TASK_RESOURCES}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {Array.from({ length: visibleRows }, (_, idx) => {
+                    const asn = taskAssignments[idx];
+                    const canRemoveRow = Boolean(asn) || visibleRows > 3;
+                    return (
+                      <div key={asn ? `asn-${asn.id}` : `empty-${idx}`} className="flex items-center gap-1.5">
+                        <span
+                          className="w-4 shrink-0 text-right text-[10px] font-mono tabular-nums"
+                          style={{ color: tokens.muted }}
+                        >
+                          {idx + 1}
+                        </span>
+                        <select
+                          aria-label={`Resource row ${idx + 1}`}
+                          value={asn ? String(asn.resourceId) : ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const rid = Number(val);
+                            if (asn) {
+                              if (!val || rid <= 0) {
+                                onRemoveAssignment(asn.id);
+                              } else if (rid !== asn.resourceId) {
+                                onUpdateAssignment(asn.id, { resourceId: rid });
+                              }
+                            } else if (rid > 0) {
+                              onAssignResource(selectedTask.id, rid, 1.0);
+                            }
+                          }}
+                          className="flex-1 min-w-0 px-1.5 py-1.5 border rounded text-[11px]"
+                          style={{
+                            borderColor: tokens.border,
+                            background: tokens.surfaceAlt,
+                            color: asn ? tokens.text : tokens.muted,
+                          }}
+                        >
+                          <option value="">— Select resource —</option>
+                          {project.resources.map((r) => {
+                            const takenElsewhere =
+                              assignedResourceIds.has(r.id) && (!asn || asn.resourceId !== r.id);
+                            return (
+                              <option key={r.id} value={r.id} disabled={takenElsewhere}>
+                                {r.name} ({r.type})
+                              </option>
+                            );
+                          })}
+                        </select>
+                        <input
+                          type="number"
+                          aria-label={`Units percent row ${idx + 1}`}
+                          min={5}
+                          max={1000}
+                          step={25}
+                          disabled={!asn}
+                          value={asn ? Math.round(asn.units * 100) : 100}
+                          onChange={(e) => {
+                            if (!asn) return;
+                            const pct = Number(e.target.value);
+                            if (!Number.isFinite(pct)) return;
+                            onUpdateAssignment(asn.id, {
+                              units: Math.max(0.05, Math.min(10, pct / 100)),
+                            });
+                          }}
+                          className={`w-14 shrink-0 px-1.5 py-1.5 border rounded font-mono text-[11px] tabular-nums text-right ${
+                            asn ? '' : 'opacity-45 cursor-not-allowed'
+                          }`}
+                          style={{
+                            borderColor: tokens.border,
+                            background: asn ? tokens.surfaceAlt : tokens.ribbonBg,
+                            color: asn ? tokens.text : tokens.muted,
+                          }}
+                          title="Allocation (%)"
+                        />
+                        <button
+                          type="button"
+                          aria-label={asn ? `Remove resource row ${idx + 1}` : `Remove empty row ${idx + 1}`}
+                          disabled={!canRemoveRow}
+                          onClick={() => {
+                            if (asn) {
+                              onRemoveAssignment(asn.id);
+                            } else if (visibleRows > 3) {
+                              setResourceRowCounts((prev) => ({
+                                ...prev,
+                                [selectedTask.id]: Math.max(minRows, visibleRows - 1),
+                              }));
+                            }
+                          }}
+                          className={`p-1 rounded shrink-0 ${
+                            canRemoveRow
+                              ? 'cursor-pointer hover:bg-red-500/10 text-red-600'
+                              : 'opacity-25 cursor-not-allowed'
+                          }`}
+                          style={canRemoveRow ? undefined : { color: tokens.muted }}
+                          title={asn ? 'Remove assignment' : visibleRows > 3 ? 'Remove row' : 'Empty row'}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {project.resources.length === 0 && (
+                  <div className="text-[11px] px-0.5" style={{ color: tokens.muted }}>
+                    No resources defined yet. Add resources in Resource Sheet first.
+                  </div>
+                )}
+
+                <div className="pt-2 border-t space-y-1.5" style={{ borderColor: tokens.border }}>
+                  <button
+                    type="button"
+                    disabled={!canAddRow}
+                    onClick={() => {
+                      if (!canAddRow) return;
+                      setResourceRowCounts((prev) => ({
+                        ...prev,
+                        [selectedTask.id]: Math.min(MAX_TASK_RESOURCES, visibleRows + 1),
+                      }));
+                    }}
+                    className={`w-full flex items-center justify-center gap-1.5 px-3 py-1.5 border rounded text-xs font-medium ${
+                      canAddRow ? 'cursor-pointer hover:opacity-90' : 'opacity-50 cursor-not-allowed'
+                    }`}
+                    style={{
+                      borderColor: tokens.border,
+                      background: canAddRow ? tokens.surfaceAlt : tokens.ribbonBg,
+                      color: canAddRow ? tokens.text : tokens.muted,
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Row
+                  </button>
+                  {(atResourceCap || !canAddRow) && (
+                    <div className="text-[11px] text-center" style={{ color: tokens.muted }}>
+                      Maximum of {MAX_TASK_RESOURCES} resources per task reached.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </aside>
+        );
+      })()}
     </div>
   );
 }

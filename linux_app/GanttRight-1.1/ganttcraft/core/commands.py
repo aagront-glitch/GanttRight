@@ -322,3 +322,76 @@ class AssignResourceCommand(Command):
         task = project.get_task(self.assignment.task_id)
         if task is not None:
             project.recalculate_task_effort(task)
+
+
+class EditAssignmentCommand(Command):
+    def __init__(
+        self,
+        assignment_id: int,
+        new_resource_id: Optional[int] = None,
+        new_units: Optional[float] = None,
+    ) -> None:
+        self.assignment_id = assignment_id
+        self.new_resource_id = new_resource_id
+        self.new_units = new_units
+        self._old_resource_id: Optional[int] = None
+        self._old_units: Optional[float] = None
+        self._task_id: Optional[int] = None
+        self.description = "Edit resource assignment"
+
+    def execute(self, project: Project) -> None:
+        for asn in project.assignments:
+            if asn.id == self.assignment_id:
+                self._task_id = asn.task_id
+                self._old_resource_id = asn.resource_id
+                self._old_units = asn.units
+                if self.new_resource_id is not None:
+                    asn.resource_id = self.new_resource_id
+                if self.new_units is not None:
+                    asn.units = self.new_units
+                task = project.get_task(asn.task_id)
+                if task is not None:
+                    project.recalculate_task_effort(task)
+                break
+
+    def undo(self, project: Project) -> None:
+        for asn in project.assignments:
+            if asn.id == self.assignment_id:
+                if self._old_resource_id is not None:
+                    asn.resource_id = self._old_resource_id
+                if self._old_units is not None:
+                    asn.units = self._old_units
+                task = project.get_task(asn.task_id)
+                if task is not None:
+                    project.recalculate_task_effort(task)
+                break
+
+
+class RemoveAssignmentCommand(Command):
+    def __init__(self, assignment_id: int) -> None:
+        self.assignment_id = assignment_id
+        self._removed: Optional[Assignment] = None
+        self._index: int = -1
+        self.description = "Remove resource assignment"
+
+    def execute(self, project: Project) -> None:
+        for idx, asn in enumerate(project.assignments):
+            if asn.id == self.assignment_id:
+                self._removed = asn
+                self._index = idx
+                break
+        if self._removed is None:
+            return
+        project.assignments.pop(self._index)
+        task = project.get_task(self._removed.task_id)
+        if task is not None:
+            project.recalculate_task_effort(task)
+
+    def undo(self, project: Project) -> None:
+        if self._removed is None:
+            return
+        project.assignments.insert(max(0, self._index), self._removed)
+        task = project.get_task(self._removed.task_id)
+        if task is not None:
+            project.recalculate_task_effort(task)
+

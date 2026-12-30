@@ -1,5 +1,27 @@
 export type LinkType = 'FS' | 'SS' | 'FF' | 'SF';
 export type ConstraintType = 'ASAP' | 'ALAP' | 'MSO' | 'MFO' | 'SNET' | 'SNLT' | 'FNET' | 'FNLT';
+
+export const CONSTRAINT_LABELS: Record<ConstraintType, string> = {
+  ASAP: 'As Soon As Possible (ASAP)',
+  ALAP: 'As Late As Possible (ALAP)',
+  MSO: 'Must Start On (MSO)',
+  MFO: 'Must Finish On (MFO)',
+  SNET: 'Start No Earlier Than (SNET)',
+  SNLT: 'Start No Later Than (SNLT)',
+  FNET: 'Finish No Earlier Than (FNET)',
+  FNLT: 'Finish No Later Than (FNLT)',
+};
+
+export function formatConstraintLabel(constraint: ConstraintType): string {
+  return CONSTRAINT_LABELS[constraint] ?? constraint;
+}
+
+export function constraintRequiresDate(constraint: ConstraintType): boolean {
+  return constraint !== 'ASAP' && constraint !== 'ALAP';
+}
+
+export const MAX_TASK_RESOURCES = 30;
+
 export type ScheduleMode = 'fixed_duration' | 'fixed_units' | 'fixed_work';
 export type ResourceType = 'work' | 'material' | 'cost';
 export type ContourType = 'flat' | 'front_loaded' | 'back_loaded' | 'bell';

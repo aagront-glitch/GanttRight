@@ -69,7 +69,7 @@ def export_tasks_csv(
         ("Priority", lambda t: str(t.priority), False),
         ("Resources", lambda t: _format_resources(t, project), False),
         ("Work Hours", lambda t: f"{t.work_minutes / 60:.2f}" if t.work_minutes else "", False),
-        ("Constraint", lambda t: t.constraint_type.value, False),
+        ("Constraint", lambda t: t.constraint_type.label, False),
         ("Constraint Date", lambda t: t.constraint_date.strftime("%Y-%m-%d %H:%M") if t.constraint_date else "", False),
         ("Deadline", lambda t: t.deadline.strftime("%Y-%m-%d %H:%M") if t.deadline else "", False),
         ("Schedule Mode", lambda t: t.schedule_mode.value.replace("_", " ").title(), False),

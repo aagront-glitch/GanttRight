@@ -8,11 +8,15 @@ from datetime import date, datetime
 from ganttcraft.core.calendar import default_standard_calendar
 from ganttcraft.core.commands import (
     AddTaskCommand,
+    AssignResourceCommand,
     CommandStack,
     DeleteTaskCommand,
+    EditAssignmentCommand,
     EditTaskFieldCommand,
+    RemoveAssignmentCommand,
 )
 from ganttcraft.core.models import (
+    MAX_TASK_RESOURCES,
     Assignment,
     ConstraintType,
     ContourType,
@@ -252,6 +256,41 @@ class TestScheduler(unittest.TestCase):
         self.assertEqual(rolled_back, 1)
         self.assertEqual(t1.name, "One")
         self.assertEqual(len(stack.undo_history), 0)
+
+    def test_assignment_edit_remove_and_max_cap(self) -> None:
+        self.assertEqual(MAX_TASK_RESOURCES, 30)
+        p = self._make_project()
+        t = Task(id=1, name="Build", duration_minutes=480)
+        r1 = Resource(id=1, name="Alice", resource_type=ResourceType.WORK)
+        r2 = Resource(id=2, name="Bob", resource_type=ResourceType.WORK)
+        p.tasks = [t]
+        p.resources = [r1, r2]
+        stack = CommandStack()
+
+        stack.push(AssignResourceCommand(Assignment(id=1, task_id=1, resource_id=1, units=1.0)), p)
+        self.assertEqual(len(p.task_assignments(1)), 1)
+        self.assertEqual(t.work_minutes, 480)
+
+        # Edit resource and units via command
+        stack.push(EditAssignmentCommand(1, new_resource_id=2, new_units=0.5), p)
+        asn = p.task_assignments(1)[0]
+        self.assertEqual(asn.resource_id, 2)
+        self.assertAlmostEqual(asn.units, 0.5)
+        self.assertEqual(t.work_minutes, 240)
+
+        # Undo restores previous resource & units
+        stack.undo(p)
+        asn = p.task_assignments(1)[0]
+        self.assertEqual(asn.resource_id, 1)
+        self.assertAlmostEqual(asn.units, 1.0)
+        self.assertEqual(t.work_minutes, 480)
+
+        # Remove & undo remove
+        stack.push(RemoveAssignmentCommand(1), p)
+        self.assertEqual(len(p.task_assignments(1)), 0)
+        stack.undo(p)
+        self.assertEqual(len(p.task_assignments(1)), 1)
+        self.assertEqual(p.task_assignments(1)[0].resource_id, 1)
 
 
 if __name__ == "__main__":

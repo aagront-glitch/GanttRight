@@ -124,6 +124,19 @@ class TestIoAndConfig(unittest.TestCase):
         self.assertIn("Design API", tasks_csv)
         self.assertIn("Alex Rivera", tasks_csv)
         self.assertIn("Kickoff, API spec", tasks_csv)
+        self.assertIn("As Soon As Possible (ASAP)", tasks_csv)
+        self.assertEqual(ConstraintType.SNET.label, "Start No Earlier Than (SNET)")
+        self.assertFalse(ConstraintType.ASAP.requires_date)
+        self.assertFalse(ConstraintType.ALAP.requires_date)
+        for ct in (
+            ConstraintType.MSO,
+            ConstraintType.MFO,
+            ConstraintType.SNET,
+            ConstraintType.SNLT,
+            ConstraintType.FNET,
+            ConstraintType.FNLT,
+        ):
+            self.assertTrue(ct.requires_date)
         self.assertIn("Alex Rivera", res_csv)
 
     def test_ribbon_customization_persistence(self) -> None:

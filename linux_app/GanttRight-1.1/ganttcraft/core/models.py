@@ -8,6 +8,7 @@ from enum import Enum
 from typing import Dict, List, Optional
 
 BASELINE_SLOT_COUNT = 10  # 0 = Main Baseline, 1..9 = Baseline 1..9
+MAX_TASK_RESOURCES = 30  # Maximum resources assignable to a single task via Task Information
 
 
 def get_baseline_label(slot: int) -> str:
@@ -52,6 +53,28 @@ class ConstraintType(str, Enum):
     SNLT = "SNLT"  # Start No Later Than
     FNET = "FNET"  # Finish No Earlier Than
     FNLT = "FNLT"  # Finish No Later Than
+
+    @property
+    def label(self) -> str:
+        """Spelled-out display name with abbreviation in parentheses."""
+        return CONSTRAINT_LABELS[self]
+
+    @property
+    def requires_date(self) -> bool:
+        """Return True for constraints that take a Constraint Date (all except ASAP/ALAP)."""
+        return self not in (ConstraintType.ASAP, ConstraintType.ALAP)
+
+
+CONSTRAINT_LABELS: Dict[ConstraintType, str] = {
+    ConstraintType.ASAP: "As Soon As Possible (ASAP)",
+    ConstraintType.ALAP: "As Late As Possible (ALAP)",
+    ConstraintType.MSO: "Must Start On (MSO)",
+    ConstraintType.MFO: "Must Finish On (MFO)",
+    ConstraintType.SNET: "Start No Earlier Than (SNET)",
+    ConstraintType.SNLT: "Start No Later Than (SNLT)",
+    ConstraintType.FNET: "Finish No Earlier Than (FNET)",
+    ConstraintType.FNLT: "Finish No Later Than (FNLT)",
+}
 
 
 class ScheduleMode(str, Enum):

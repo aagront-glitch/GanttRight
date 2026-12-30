@@ -1,4 +1,4 @@
-import type { ProjectData, TaskItem } from './types';
+import { formatConstraintLabel, type ProjectData, type TaskItem } from './types';
 
 export interface OverallocationSlot {
   resourceId: number;
@@ -91,6 +91,33 @@ export function fmtShortDate(
 ): string {
   const d = addWorkingDaysToDate(startIso, workingDayOffset, holidays, workingWeekdays);
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+export function dateToWorkingDayOffset(
+  startIso: string,
+  targetIso: string,
+  holidays: string[],
+  workingWeekdays: number[] = [1, 2, 3, 4, 5]
+): number {
+  const holidaySet = new Set(holidays);
+  const activeDays = new Set(workingWeekdays.length > 0 ? workingWeekdays : [1, 2, 3, 4, 5]);
+  const start = new Date(`${startIso}T09:00:00`);
+  const target = new Date(`${targetIso}T09:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(target.getTime()) || target <= start) {
+    return 0;
+  }
+  let offset = 0;
+  const cursor = new Date(start);
+  let guard = 0;
+  while (cursor < target && guard < 3650) {
+    cursor.setDate(cursor.getDate() + 1);
+    const iso = cursor.toISOString().slice(0, 10);
+    if (activeDays.has(cursor.getDay()) && !holidaySet.has(iso)) {
+      offset += 1;
+    }
+    guard += 1;
+  }
+  return offset;
 }
 
 export function scheduleProject(input: ProjectData, hoursPerDay = 8): ScheduleSummary {
@@ -187,6 +214,14 @@ export function scheduleProject(input: ProjectData, hoursPerDay = 8): ScheduleSu
       es = Math.max(es, candidate);
     }
 
+    if (task.constraintDate) {
+      const cDay = dateToWorkingDayOffset(input.startDate, task.constraintDate, input.holidays);
+      if (task.constraintType === 'MSO') es = cDay;
+      else if (task.constraintType === 'SNET') es = Math.max(es, cDay);
+      else if (task.constraintType === 'FNET') es = Math.max(es, cDay - dur);
+      else if (task.constraintType === 'MFO') es = Math.max(0, cDay - dur);
+    }
+
     es += Math.max(0, task.levelingDelayDays);
     task.earlyStartDay = es;
     task.earlyFinishDay = es + dur;
@@ -215,6 +250,14 @@ export function scheduleProject(input: ProjectData, hoursPerDay = 8): ScheduleSu
       else if (s.linkType === 'FF') candidate = s.task.lateFinishDay - s.lagDays;
       else candidate = s.task.lateFinishDay - s.lagDays + dur;
       lf = Math.min(lf, candidate);
+    }
+
+    if (task.constraintDate) {
+      const cDay = dateToWorkingDayOffset(input.startDate, task.constraintDate, input.holidays);
+      if (task.constraintType === 'MFO') lf = cDay;
+      else if (task.constraintType === 'FNLT') lf = Math.min(lf, cDay);
+      else if (task.constraintType === 'SNLT') lf = Math.min(lf, cDay + dur);
+      else if (task.constraintType === 'MSO') lf = cDay + dur;
     }
 
     task.lateFinishDay = lf;
@@ -744,7 +787,7 @@ export function exportProjectToCsv(project: ProjectData, opts: ExportOptions = {
           .join(', '),
     },
     { header: 'Work Hours', get: (t) => (t.workHours ? String(Math.round(t.workHours * 100) / 100) : '') },
-    { header: 'Constraint', get: (t) => t.constraintType },
+    { header: 'Constraint', get: (t) => formatConstraintLabel(t.constraintType) },
     { header: 'Constraint Date', get: (t) => t.constraintDate ?? '' },
     { header: 'Deadline', get: (t) => t.deadline ?? '' },
     { header: 'Schedule Mode', get: (t) => t.scheduleMode.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) },

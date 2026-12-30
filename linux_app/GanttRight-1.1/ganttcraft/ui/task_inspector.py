@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from datetime import datetime
+from typing import Dict, Optional
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QDate, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QComboBox,
+    QDateEdit,
     QDoubleSpinBox,
     QFrame,
     QGridLayout,
@@ -16,12 +18,13 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from ..core.models import ConstraintType, Project, Task
+from ..core.models import MAX_TASK_RESOURCES, ConstraintType, Project, Task
 from ..io.config_store import (
     FileSettingsConfig,
     duration_unit_suffix,
@@ -32,7 +35,7 @@ from ..io.config_store import (
 from .themes import get_palette
 
 
-CONSTRAINT_VALUES = [c.value for c in ConstraintType]
+CONSTRAINT_ITEMS = [(c.label, c.value) for c in ConstraintType]
 
 
 def _make_divider(border_color: str) -> QFrame:
@@ -44,24 +47,27 @@ def _make_divider(border_color: str) -> QFrame:
 
 
 class TaskInspectorPane(QFrame):
-    """Collapsible right-hand Task Information panel mirroring the web inspector."""
+    """Collapsible right-hand Task Information panel with General and Resources tabs."""
 
     field_edited = pyqtSignal(int, str, object)  # task_id, field_name, new_value
     duration_edited = pyqtSignal(int, int, bool)  # task_id, duration_minutes, is_milestone
     remove_link_requested = pyqtSignal(int, int)  # successor_id, predecessor_id
     assign_resource_requested = pyqtSignal(int, int, float)  # task_id, resource_id, units
+    update_assignment_requested = pyqtSignal(int, int, float)  # assignment_id, resource_id, units
     remove_assignment_requested = pyqtSignal(int)  # assignment_id
 
     def __init__(self, theme: str = "colorful") -> None:
         super().__init__()
         self.setObjectName("inspectorPane")
-        self.setMinimumWidth(256)
-        self.setMaximumWidth(340)
+        self.setMinimumWidth(296)
+        self.setMaximumWidth(380)
         self.theme = theme
         self._task_id: Optional[int] = None
+        self._project: Optional[Project] = None
         self._file_settings: FileSettingsConfig = FileSettingsConfig()
         self._loading = False
         self._pending_notes_task_id: Optional[int] = None
+        self._row_counts: Dict[int, int] = {}
 
         self._notes_timer = QTimer(self)
         self._notes_timer.setSingleShot(True)
@@ -72,21 +78,11 @@ class TaskInspectorPane(QFrame):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        self._scroll = QScrollArea()
-        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._scroll.setWidgetResizable(True)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        outer.addWidget(self._scroll)
-
-        self._content = QWidget()
-        self._content.setObjectName("inspectorContent")
-        self._layout = QVBoxLayout(self._content)
-        self._layout.setContentsMargins(16, 14, 16, 16)
-        self._layout.setSpacing(10)
-        self._scroll.setWidget(self._content)
-
-        # Header
-        header_box = QVBoxLayout()
+        # Pinned Header
+        self._header_wrap = QWidget()
+        self._header_wrap.setObjectName("inspectorHeader")
+        header_box = QVBoxLayout(self._header_wrap)
+        header_box.setContentsMargins(16, 14, 16, 10)
         header_box.setSpacing(2)
         self._meta_lbl = QLabel("No task selected")
         self._meta_lbl.setStyleSheet("background: transparent; font-size: 11px; font-family: monospace;")
@@ -95,7 +91,26 @@ class TaskInspectorPane(QFrame):
         self._title_lbl.setStyleSheet("background: transparent; font-size: 14px; font-weight: 700;")
         header_box.addWidget(self._meta_lbl)
         header_box.addWidget(self._title_lbl)
-        self._layout.addLayout(header_box)
+        outer.addWidget(self._header_wrap)
+
+        # Tabbed body: General | Resources
+        self._tabs = QTabWidget()
+        self._tabs.setObjectName("inspectorTabs")
+        self._tabs.setDocumentMode(True)
+        outer.addWidget(self._tabs, 1)
+
+        # --- General Tab ---
+        self._scroll = QScrollArea()
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        self._content = QWidget()
+        self._content.setObjectName("inspectorContent")
+        self._layout = QVBoxLayout(self._content)
+        self._layout.setContentsMargins(16, 14, 16, 16)
+        self._layout.setSpacing(10)
+        self._scroll.setWidget(self._content)
 
         # Name field
         self._name_lbl = QLabel("Name")
@@ -131,10 +146,24 @@ class TaskInspectorPane(QFrame):
         # Constraint dropdown
         self._constraint_lbl = QLabel("Constraint")
         self._constraint_combo = QComboBox()
-        self._constraint_combo.addItems(CONSTRAINT_VALUES)
-        self._constraint_combo.currentTextChanged.connect(self._on_constraint_changed)
+        for label, value in CONSTRAINT_ITEMS:
+            self._constraint_combo.addItem(label, value)
+        self._constraint_combo.currentIndexChanged.connect(self._on_constraint_changed)
         self._layout.addWidget(self._constraint_lbl)
         self._layout.addWidget(self._constraint_combo)
+
+        # Constraint Date input (enabled only for constraints other than ASAP / ALAP)
+        self._constraint_date_lbl = QLabel("Constraint Date")
+        self._constraint_date_edit = QDateEdit()
+        self._constraint_date_edit.setCalendarPopup(True)
+        self._constraint_date_edit.setDisplayFormat("yyyy-MM-dd")
+        self._constraint_date_edit.setMinimumDate(QDate(1900, 1, 1))
+        self._constraint_date_edit.setSpecialValueText("—")
+        self._constraint_date_edit.setDate(self._constraint_date_edit.minimumDate())
+        self._constraint_date_edit.setEnabled(False)
+        self._constraint_date_edit.dateChanged.connect(self._on_constraint_date_changed)
+        self._layout.addWidget(self._constraint_date_lbl)
+        self._layout.addWidget(self._constraint_date_edit)
 
         # Schedule Dates section
         self._div_dates = _make_divider("#D5E0D9")
@@ -180,24 +209,6 @@ class TaskInspectorPane(QFrame):
         self._preds_layout.setSpacing(4)
         self._layout.addWidget(self._preds_host)
 
-        # Assign Resource section
-        self._div_res = _make_divider("#D5E0D9")
-        self._layout.addWidget(self._div_res)
-        res_title = QLabel("Assign Resource")
-        res_title.setStyleSheet("background: transparent; font-size: 12px; font-weight: 700;")
-        self._layout.addWidget(res_title)
-
-        self._res_combo = QComboBox()
-        self._res_combo.activated.connect(self._on_assign_resource)
-        self._layout.addWidget(self._res_combo)
-
-        self._assigned_host = QWidget()
-        self._assigned_host.setStyleSheet("background: transparent;")
-        self._assigned_layout = QVBoxLayout(self._assigned_host)
-        self._assigned_layout.setContentsMargins(0, 0, 0, 0)
-        self._assigned_layout.setSpacing(3)
-        self._layout.addWidget(self._assigned_host)
-
         # Notes section
         self._div_notes = _make_divider("#D5E0D9")
         self._layout.addWidget(self._div_notes)
@@ -209,33 +220,128 @@ class TaskInspectorPane(QFrame):
         self._layout.addWidget(self._notes_edit)
 
         self._layout.addStretch(1)
+        self._tabs.addTab(self._scroll, "General")
+
+        # --- Resources Tab ---
+        self._res_scroll = QScrollArea()
+        self._res_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._res_scroll.setWidgetResizable(True)
+        self._res_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        self._res_content = QWidget()
+        self._res_content.setObjectName("inspectorResourcesContent")
+        self._res_layout = QVBoxLayout(self._res_content)
+        self._res_layout.setContentsMargins(12, 12, 12, 14)
+        self._res_layout.setSpacing(8)
+        self._res_scroll.setWidget(self._res_content)
+
+        # Column header + X / 30 count
+        res_hdr = QHBoxLayout()
+        res_hdr.setSpacing(6)
+        self._res_hdr_lbl = QLabel("#   Resource")
+        self._res_count_lbl = QLabel(f"0 / {MAX_TASK_RESOURCES}")
+        self._res_count_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        res_hdr.addWidget(self._res_hdr_lbl, 1)
+        res_hdr.addWidget(self._res_count_lbl, 0)
+        self._res_layout.addLayout(res_hdr)
+
+        self._res_rows_host = QWidget()
+        self._res_rows_host.setStyleSheet("background: transparent;")
+        self._res_rows_layout = QVBoxLayout(self._res_rows_host)
+        self._res_rows_layout.setContentsMargins(0, 0, 0, 0)
+        self._res_rows_layout.setSpacing(6)
+        self._res_layout.addWidget(self._res_rows_host)
+
+        self._res_empty_hint = QLabel("No resources defined yet. Add resources in Resource Sheet first.")
+        self._res_empty_hint.setWordWrap(True)
+        self._res_empty_hint.setVisible(False)
+        self._res_layout.addWidget(self._res_empty_hint)
+
+        self._div_res_footer = _make_divider("#D5E0D9")
+        self._res_layout.addWidget(self._div_res_footer)
+
+        self._add_row_btn = QPushButton("+ Add Row")
+        self._add_row_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._add_row_btn.clicked.connect(self._on_add_resource_row)
+        self._res_layout.addWidget(self._add_row_btn)
+
+        self._res_limit_lbl = QLabel(f"Maximum of {MAX_TASK_RESOURCES} resources per task reached.")
+        self._res_limit_lbl.setWordWrap(True)
+        self._res_limit_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._res_limit_lbl.setVisible(False)
+        self._res_layout.addWidget(self._res_limit_lbl)
+
+        self._res_layout.addStretch(1)
+        self._tabs.addTab(self._res_scroll, "Resources")
+
         self.apply_theme(theme)
 
     def apply_theme(self, theme: str) -> None:
         self.theme = theme
         pal = get_palette(theme)
         self.setStyleSheet(f"QFrame#inspectorPane {{ background-color: {pal.surface}; border-left: 1px solid {pal.border}; }}")
+        self._header_wrap.setStyleSheet(f"QWidget#inspectorHeader {{ background-color: {pal.surface}; }}")
         self._content.setStyleSheet(f"QWidget#inspectorContent {{ background-color: {pal.surface}; color: {pal.text}; }}")
+        self._res_content.setStyleSheet(f"QWidget#inspectorResourcesContent {{ background-color: {pal.surface}; color: {pal.text}; }}")
         self._scroll.setStyleSheet(f"QScrollArea {{ background-color: {pal.surface}; border: none; }}")
-        for div in (self._div_dates, self._div_preds, self._div_res, self._div_notes):
+        self._res_scroll.setStyleSheet(f"QScrollArea {{ background-color: {pal.surface}; border: none; }}")
+        self._tabs.setStyleSheet(
+            f"QTabWidget#inspectorTabs::pane {{ border: none; border-top: 1px solid {pal.border}; background-color: {pal.surface}; }}"
+            f"QTabWidget#inspectorTabs QTabBar {{ background-color: {pal.surface_alt}; }}"
+            f"QTabWidget#inspectorTabs QTabBar::tab {{"
+            f"  background-color: transparent; color: {pal.muted}; border: none;"
+            f"  border-bottom: 2px solid transparent; padding: 7px 12px; font-size: 12px; font-weight: 500;"
+            f"}}"
+            f"QTabWidget#inspectorTabs QTabBar::tab:selected {{"
+            f"  background-color: {pal.surface}; color: {pal.accent};"
+            f"  border-bottom: 2px solid {pal.accent}; font-weight: 600;"
+            f"}}"
+            f"QTabWidget#inspectorTabs QTabBar::tab:hover:!selected {{ color: {pal.text}; }}"
+        )
+        for div in (self._div_dates, self._div_preds, self._div_notes, self._div_res_footer):
             div.setStyleSheet(f"background-color: {pal.border}; border: none;")
         muted_lbl = f"background: transparent; color: {pal.muted}; font-size: 11px;"
         self._meta_lbl.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px; font-family: monospace;")
         self._title_lbl.setStyleSheet(f"background: transparent; color: {pal.text}; font-size: 14px; font-weight: 700;")
-        for lbl in (self._name_lbl, self._dur_lbl, self._prio_lbl, self._constraint_lbl, self._notes_lbl):
+        for lbl in (
+            self._name_lbl,
+            self._dur_lbl,
+            self._prio_lbl,
+            self._constraint_lbl,
+            self._constraint_date_lbl,
+            self._notes_lbl,
+            self._res_empty_hint,
+            self._res_limit_lbl,
+        ):
             lbl.setStyleSheet(muted_lbl)
+        self._res_hdr_lbl.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px; font-weight: 600;")
+        self._res_count_lbl.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px; font-family: monospace;")
         for lbl in (self._start_key, self._finish_key, self._slack_key):
             lbl.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px; font-family: monospace;")
         field_qss = (
             f"background-color: {pal.surface_alt}; color: {pal.text}; "
             f"border: 1px solid {pal.border}; border-radius: 4px; padding: 4px 7px; font-size: 12px;"
         )
+        date_qss = (
+            f"QDateEdit {{ background-color: {pal.surface_alt}; color: {pal.text}; "
+            f"border: 1px solid {pal.border}; border-radius: 4px; padding: 4px 7px; "
+            f"font-size: 12px; font-family: monospace; }} "
+            f"QDateEdit:disabled {{ background-color: {pal.ribbon_bg}; color: {pal.muted}; "
+            f"border: 1px solid {pal.border}; }}"
+        )
+        btn_qss = (
+            f"QPushButton {{ background-color: {pal.surface_alt}; color: {pal.text}; "
+            f"border: 1px solid {pal.border}; border-radius: 4px; padding: 5px 10px; font-size: 12px; font-weight: 500; }}"
+            f"QPushButton:hover:enabled {{ background-color: {pal.hover}; }}"
+            f"QPushButton:disabled {{ background-color: {pal.ribbon_bg}; color: {pal.muted}; }}"
+        )
         self._name_edit.setStyleSheet(field_qss)
         self._dur_spin.setStyleSheet(field_qss + " font-family: monospace;")
         self._prio_spin.setStyleSheet(field_qss + " font-family: monospace;")
         self._constraint_combo.setStyleSheet(field_qss)
-        self._res_combo.setStyleSheet(field_qss)
+        self._constraint_date_edit.setStyleSheet(date_qss)
         self._notes_edit.setStyleSheet(field_qss)
+        self._add_row_btn.setStyleSheet(btn_qss)
 
     def _clear_layout(self, layout: QVBoxLayout) -> None:
         while layout.count():
@@ -249,12 +355,178 @@ class TaskInspectorPane(QFrame):
                     if si.widget():
                         si.widget().deleteLater()
 
+    def _rebuild_resource_rows(self, task: Optional[Task], project: Optional[Project]) -> None:
+        pal = get_palette(self.theme)
+        self._clear_layout(self._res_rows_layout)
+
+        if task is None or project is None:
+            self._tabs.setTabText(1, "Resources")
+            self._res_count_lbl.setText(f"0 / {MAX_TASK_RESOURCES}")
+            self._res_empty_hint.setVisible(False)
+            self._add_row_btn.setEnabled(False)
+            self._res_limit_lbl.setVisible(False)
+            return
+
+        task_asns = project.task_assignments(task.id)
+        asn_count = len(task_asns)
+        self._tabs.setTabText(1, f"Resources ({asn_count})")
+        self._res_count_lbl.setText(f"{asn_count} / {MAX_TASK_RESOURCES}")
+
+        min_rows = max(3, min(MAX_TASK_RESOURCES, asn_count))
+        stored_rows = self._row_counts.get(task.id, 3)
+        visible_rows = max(min_rows, min(MAX_TASK_RESOURCES, stored_rows))
+        self._row_counts[task.id] = visible_rows
+
+        assigned_resource_ids = {a.resource_id for a in task_asns}
+        row_combo_qss = (
+            f"QComboBox {{ background-color: {pal.surface_alt}; color: {pal.text}; "
+            f"border: 1px solid {pal.border}; border-radius: 4px; padding: 3px 6px; font-size: 11px; }}"
+        )
+        row_spin_qss = (
+            f"QSpinBox {{ background-color: {pal.surface_alt}; color: {pal.text}; "
+            f"border: 1px solid {pal.border}; border-radius: 4px; padding: 3px 4px; "
+            f"font-size: 11px; font-family: monospace; }}"
+            f"QSpinBox:disabled {{ background-color: {pal.ribbon_bg}; color: {pal.muted}; }}"
+        )
+
+        for idx in range(visible_rows):
+            asn = task_asns[idx] if idx < asn_count else None
+            row_w = QWidget()
+            row_w.setStyleSheet("background: transparent;")
+            rh = QHBoxLayout(row_w)
+            rh.setContentsMargins(0, 0, 0, 0)
+            rh.setSpacing(5)
+
+            num_lbl = QLabel(str(idx + 1))
+            num_lbl.setFixedWidth(16)
+            num_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            num_lbl.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 10px; font-family: monospace;")
+            rh.addWidget(num_lbl, 0)
+
+            combo = QComboBox()
+            combo.setStyleSheet(row_combo_qss)
+            combo.addItem("— Select resource —", 0)
+            model = combo.model()
+            selected_idx = 0
+            for r in project.resources:
+                combo.addItem(f"{r.name} ({r.resource_type.value})", r.id)
+                c_idx = combo.count() - 1
+                taken_elsewhere = r.id in assigned_resource_ids and (asn is None or asn.resource_id != r.id)
+                if taken_elsewhere and hasattr(model, "item"):
+                    item = model.item(c_idx)
+                    if item is not None:
+                        item.setEnabled(False)
+                if asn is not None and r.id == asn.resource_id:
+                    selected_idx = c_idx
+            combo.setCurrentIndex(selected_idx)
+
+            tid = task.id
+            aid = asn.id if asn is not None else None
+            current_units = asn.units if asn is not None else 1.0
+
+            def _make_combo_handler(t_id: int, a_id: Optional[int], c_box: QComboBox, u_val: float):
+                def _handler(index: int) -> None:
+                    if self._loading or index < 0:
+                        return
+                    rid = int(c_box.itemData(index) or 0)
+                    if a_id is not None:
+                        if rid <= 0:
+                            self.remove_assignment_requested.emit(a_id)
+                        else:
+                            self.update_assignment_requested.emit(a_id, rid, u_val)
+                    elif rid > 0:
+                        self.assign_resource_requested.emit(t_id, rid, 1.0)
+                return _handler
+
+            combo.activated.connect(_make_combo_handler(tid, aid, combo, current_units))
+            rh.addWidget(combo, 1)
+
+            units_spin = QSpinBox()
+            units_spin.setRange(5, 1000)
+            units_spin.setSingleStep(25)
+            units_spin.setSuffix("%")
+            units_spin.setFixedWidth(62)
+            units_spin.setStyleSheet(row_spin_qss)
+            units_spin.setEnabled(asn is not None)
+            units_spin.setValue(int(round(current_units * 100)))
+            if asn is not None:
+                cur_rid = asn.resource_id
+                units_spin.editingFinished.connect(
+                    lambda a_id=aid, r_id=cur_rid, sp=units_spin: (
+                        not self._loading
+                        and self.update_assignment_requested.emit(a_id, r_id, max(0.05, min(10.0, sp.value() / 100.0)))
+                    )
+                )
+            rh.addWidget(units_spin, 0)
+
+            can_remove = (asn is not None) or (visible_rows > 3)
+            rem_btn = QPushButton("×")
+            rem_btn.setFixedSize(22, 22)
+            rem_btn.setEnabled(can_remove)
+            rem_btn.setCursor(Qt.CursorShape.PointingHandCursor if can_remove else Qt.CursorShape.ArrowCursor)
+            if can_remove:
+                rem_btn.setStyleSheet(
+                    "QPushButton { background: transparent; border: none; color: #DC2626; font-size: 14px; font-weight: 700; padding: 0; }"
+                    "QPushButton:hover { background-color: rgba(220,38,38,0.12); border-radius: 3px; }"
+                )
+            else:
+                rem_btn.setStyleSheet(
+                    f"QPushButton {{ background: transparent; border: none; color: {pal.muted}; font-size: 14px; padding: 0; }}"
+                )
+            rem_btn.setToolTip("Remove assignment" if asn is not None else ("Remove row" if visible_rows > 3 else "Empty row"))
+            if asn is not None:
+                rem_btn.clicked.connect(lambda _=False, a_id=aid: self.remove_assignment_requested.emit(a_id))
+            elif visible_rows > 3:
+                rem_btn.clicked.connect(lambda _=False, t_id=tid, mn=min_rows, vr=visible_rows: self._shrink_resource_rows(t_id, mn, vr))
+            rh.addWidget(rem_btn, 0)
+
+            self._res_rows_layout.addWidget(row_w)
+
+        self._res_empty_hint.setVisible(len(project.resources) == 0)
+        can_add_row = visible_rows < MAX_TASK_RESOURCES
+        self._add_row_btn.setEnabled(can_add_row)
+        self._res_limit_lbl.setVisible((asn_count >= MAX_TASK_RESOURCES) or (not can_add_row))
+
+    def _on_add_resource_row(self) -> None:
+        if self._task_id is None or self._project is None:
+            return
+        task = self._project.get_task(self._task_id)
+        if task is None:
+            return
+        asn_count = len(self._project.task_assignments(task.id))
+        min_rows = max(3, min(MAX_TASK_RESOURCES, asn_count))
+        current = max(min_rows, self._row_counts.get(task.id, 3))
+        if current >= MAX_TASK_RESOURCES:
+            return
+        self._row_counts[task.id] = min(MAX_TASK_RESOURCES, current + 1)
+        prev_loading = self._loading
+        self._loading = True
+        try:
+            self._rebuild_resource_rows(task, self._project)
+        finally:
+            self._loading = prev_loading
+
+    def _shrink_resource_rows(self, task_id: int, min_rows: int, visible_rows: int) -> None:
+        if self._project is None:
+            return
+        task = self._project.get_task(task_id)
+        if task is None:
+            return
+        self._row_counts[task_id] = max(min_rows, visible_rows - 1)
+        prev_loading = self._loading
+        self._loading = True
+        try:
+            self._rebuild_resource_rows(task, self._project)
+        finally:
+            self._loading = prev_loading
+
     def set_task(
         self,
         task: Optional[Task],
         project: Project,
         file_settings: FileSettingsConfig,
     ) -> None:
+        self._project = project
         self._file_settings = file_settings
         pal = get_palette(self.theme)
         crit_override = file_settings.bar_colors.get("critical_bar", "")
@@ -273,14 +545,15 @@ class TaskInspectorPane(QFrame):
                 self._prio_spin.setValue(500)
                 self._prio_spin.setEnabled(False)
                 self._constraint_combo.setEnabled(False)
-                self._res_combo.setEnabled(False)
+                self._constraint_date_edit.setDate(self._constraint_date_edit.minimumDate())
+                self._constraint_date_edit.setEnabled(False)
                 self._notes_edit.setPlainText("")
                 self._notes_edit.setEnabled(False)
                 self._start_val.setText("—")
                 self._finish_val.setText("—")
                 self._slack_val.setText("—")
                 self._clear_layout(self._preds_layout)
-                self._clear_layout(self._assigned_layout)
+                self._rebuild_resource_rows(None, None)
                 return
 
             self._task_id = task.id
@@ -311,7 +584,17 @@ class TaskInspectorPane(QFrame):
                 self._prio_spin.setValue(int(task.priority))
 
             self._constraint_combo.setEnabled(True)
-            self._constraint_combo.setCurrentText(task.constraint_type.value)
+            c_idx = self._constraint_combo.findData(task.constraint_type.value)
+            if c_idx >= 0:
+                self._constraint_combo.setCurrentIndex(c_idx)
+
+            needs_date = task.constraint_type.requires_date
+            self._constraint_date_edit.setEnabled(needs_date)
+            if needs_date and task.constraint_date is not None:
+                d = task.constraint_date
+                self._constraint_date_edit.setDate(QDate(d.year, d.month, d.day))
+            else:
+                self._constraint_date_edit.setDate(self._constraint_date_edit.minimumDate())
 
             # Schedule Dates
             self._start_val.setText(task.early_start.strftime("%b %d") if task.early_start else "—")
@@ -368,38 +651,8 @@ class TaskInspectorPane(QFrame):
                     rh.addWidget(rem, 0)
                     self._preds_layout.addWidget(row_w)
 
-            # Assign Resource dropdown
-            self._res_combo.setEnabled(True)
-            self._res_combo.clear()
-            self._res_combo.addItem("+ Assign resource (100%)...", 0)
-            for res in project.resources:
-                self._res_combo.addItem(f"{res.name} ({res.resource_type.value})", res.id)
-            self._res_combo.setCurrentIndex(0)
-
-            # Current resource assignments readout
-            self._clear_layout(self._assigned_layout)
-            for asn in project.task_assignments(task.id):
-                res = project.get_resource(asn.resource_id)
-                if not res:
-                    continue
-                aw = QWidget()
-                aw.setStyleSheet("background: transparent;")
-                ah = QHBoxLayout(aw)
-                ah.setContentsMargins(0, 0, 0, 0)
-                ah.setSpacing(6)
-                lbl = QLabel(f"{res.name} ({int(round(asn.units * 100))}%)")
-                lbl.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px;")
-                rem = QPushButton("Remove")
-                rem.setCursor(Qt.CursorShape.PointingHandCursor)
-                rem.setStyleSheet(
-                    "QPushButton { background: transparent; border: none; color: #DC2626; font-size: 11px; padding: 1px 2px; }"
-                    "QPushButton:hover { text-decoration: underline; }"
-                )
-                aid = asn.id
-                rem.clicked.connect(lambda _=False, a=aid: self.remove_assignment_requested.emit(a))
-                ah.addWidget(lbl, 1)
-                ah.addWidget(rem, 0)
-                self._assigned_layout.addWidget(aw)
+            # Resources tab rows (3 rows initially, + Add Row, hard cap 30)
+            self._rebuild_resource_rows(task, project)
 
             # Notes
             self._notes_edit.setEnabled(True)
@@ -431,22 +684,24 @@ class TaskInspectorPane(QFrame):
             return
         self.field_edited.emit(self._task_id, "priority", int(value))
 
-    def _on_constraint_changed(self, value: str) -> None:
-        if self._loading or self._task_id is None:
+    def _on_constraint_changed(self, index: int) -> None:
+        if self._loading or self._task_id is None or index < 0:
             return
+        value = self._constraint_combo.itemData(index)
         try:
             ctype = ConstraintType(value)
         except ValueError:
             return
         self.field_edited.emit(self._task_id, "constraint_type", ctype)
 
-    def _on_assign_resource(self, index: int) -> None:
-        if self._loading or self._task_id is None or index <= 0:
+    def _on_constraint_date_changed(self, qdate: QDate) -> None:
+        if self._loading or self._task_id is None or not self._constraint_date_edit.isEnabled():
             return
-        rid = self._res_combo.itemData(index)
-        if rid and int(rid) > 0:
-            self.assign_resource_requested.emit(self._task_id, int(rid), 1.0)
-        self._res_combo.setCurrentIndex(0)
+        if not qdate.isValid() or qdate <= self._constraint_date_edit.minimumDate():
+            self.field_edited.emit(self._task_id, "constraint_date", None)
+            return
+        dt = datetime(qdate.year(), qdate.month(), qdate.day(), 9, 0)
+        self.field_edited.emit(self._task_id, "constraint_date", dt)
 
     def _on_notes_changed(self) -> None:
         if self._loading or self._task_id is None:
