@@ -1,0 +1,703 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BarChart3, FileSpreadsheet, FolderTree, GitBranch, Users } from 'lucide-react';
+import { BackstageView } from './components/ganttcraft/BackstageView';
+import { FluentRibbon } from './components/ganttcraft/FluentRibbon';
+import { GanttSplitView } from './components/ganttcraft/GanttSplitView';
+import { OptionsModal } from './components/ganttcraft/OptionsModal';
+import { OtherViews } from './components/ganttcraft/OtherViews';
+import { downloadLinuxProjectZip } from './ganttcraft/linuxBundle';
+import {
+  createSampleProjectData,
+  exportProjectToCsv,
+  exportProjectToMspXml,
+  fmtShortDate,
+  importMspXmlToProject,
+  levelProjectResources,
+  scheduleProject,
+} from './ganttcraft/scheduler';
+import {
+  createDefaultRibbon,
+  THEME_TOKENS,
+  type AppSettings,
+  type LinkType,
+  type ProjectData,
+  type ResourceItem,
+  type TaskItem,
+  type ViewId,
+} from './ganttcraft/types';
+
+const SETTINGS_KEY = 'ganttcraft.settings.v1';
+
+interface ReversibleCommand {
+  label: string;
+  apply: (p: ProjectData) => ProjectData;
+  revert: (p: ProjectData) => ProjectData;
+}
+
+function loadSettings(): AppSettings {
+  const fallback: AppSettings = {
+    theme: 'colorful',
+    zoomPxPerDay: 34,
+    showCritical: true,
+    showInspector: true,
+    recentFiles: [],
+    ribbon: createDefaultRibbon(),
+  };
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      ...fallback,
+      ...parsed,
+      ribbon: parsed.ribbon?.tabs?.length ? parsed.ribbon : fallback.ribbon,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function triggerDownload(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export default function App() {
+  const [settings, setSettings] = useState<AppSettings>(loadSettings);
+  const [project, setProject] = useState<ProjectData>(() => createSampleProjectData());
+  const [activeView, setActiveView] = useState<ViewId>('gantt');
+  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(6);
+  const [backstageSection, setBackstageSection] = useState<string | null>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [keytipsVisible, setKeytipsVisible] = useState(false);
+  const [clipboardTask, setClipboardTask] = useState<TaskItem | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const undoStack = useRef<ReversibleCommand[]>([]);
+  const redoStack = useRef<ReversibleCommand[]>([]);
+  const [, bumpHistory] = useState(0);
+
+  const tokens = THEME_TOKENS[settings.theme];
+  const scheduled = useMemo(() => scheduleProject(project), [project]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [settings]);
+
+  const notify = (message: string) => {
+    setNotice(message);
+    window.setTimeout(() => {
+      setNotice((prev) => (prev === message ? null : prev));
+    }, 2400);
+  };
+
+  const execCommand = (cmd: ReversibleCommand) => {
+    setProject((prev) => scheduleProject(cmd.apply(prev)).project);
+    undoStack.current.push(cmd);
+    if (undoStack.current.length > 80) undoStack.current.shift();
+    redoStack.current = [];
+    bumpHistory((n) => n + 1);
+  };
+
+  const undo = () => {
+    const cmd = undoStack.current.pop();
+    if (!cmd) return;
+    setProject((prev) => scheduleProject(cmd.revert(prev)).project);
+    redoStack.current.push(cmd);
+    bumpHistory((n) => n + 1);
+    notify(`Undid: ${cmd.label}`);
+  };
+
+  const redo = () => {
+    const cmd = redoStack.current.pop();
+    if (!cmd) return;
+    setProject((prev) => scheduleProject(cmd.apply(prev)).project);
+    undoStack.current.push(cmd);
+    bumpHistory((n) => n + 1);
+    notify(`Redid: ${cmd.label}`);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Alt' && !e.ctrlKey && !e.metaKey) {
+        setKeytipsVisible((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        undo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        triggerDownload(`${project.title.replace(/\s+/g, '_')}.xml`, exportProjectToMspXml(scheduled.project), 'application/xml');
+        notify('Exported MS Project XML');
+      } else if (e.key === 'Escape') {
+        setKeytipsVisible(false);
+        setBackstageSection(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const handleEditTask = (id: number, patch: Partial<TaskItem>) => {
+    const current = project.tasks.find((t) => t.id === id);
+    if (!current) return;
+    const prevPatch: Partial<TaskItem> = {};
+    (Object.keys(patch) as (keyof TaskItem)[]).forEach((key) => {
+      (prevPatch as Record<string, unknown>)[key] = current[key];
+    });
+    execCommand({
+      label: `Edit ${current.name}`,
+      apply: (p) => ({
+        ...p,
+        tasks: p.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+      }),
+      revert: (p) => ({
+        ...p,
+        tasks: p.tasks.map((t) => (t.id === id ? { ...t, ...prevPatch } : t)),
+      }),
+    });
+  };
+
+  const handleAddLink = (predId: number, succId: number, linkType: LinkType, lagDays = 0) => {
+    if (predId === succId) return;
+    const succ = project.tasks.find((t) => t.id === succId);
+    if (!succ || succ.dependencies.some((d) => d.predecessorId === predId)) return;
+    execCommand({
+      label: `Link #${predId} → #${succId}`,
+      apply: (p) => ({
+        ...p,
+        tasks: p.tasks.map((t) =>
+          t.id === succId
+            ? { ...t, dependencies: [...t.dependencies, { predecessorId: predId, linkType, lagDays }] }
+            : t
+        ),
+      }),
+      revert: (p) => ({
+        ...p,
+        tasks: p.tasks.map((t) =>
+          t.id === succId
+            ? { ...t, dependencies: t.dependencies.filter((d) => d.predecessorId !== predId) }
+            : t
+        ),
+      }),
+    });
+    notify(`Linked task #${predId} → #${succId} (${linkType})`);
+  };
+
+  const handleRemoveLink = (succId: number, predId: number) => {
+    const succ = project.tasks.find((t) => t.id === succId);
+    const oldDep = succ?.dependencies.find((d) => d.predecessorId === predId);
+    if (!oldDep) return;
+    execCommand({
+      label: `Unlink #${predId} → #${succId}`,
+      apply: (p) => ({
+        ...p,
+        tasks: p.tasks.map((t) =>
+          t.id === succId
+            ? { ...t, dependencies: t.dependencies.filter((d) => d.predecessorId !== predId) }
+            : t
+        ),
+      }),
+      revert: (p) => ({
+        ...p,
+        tasks: p.tasks.map((t) =>
+          t.id === succId ? { ...t, dependencies: [...t.dependencies, oldDep] } : t
+        ),
+      }),
+    });
+  };
+
+  const handleAddTask = (milestone = false, outlineLevel?: number, customName?: string) => {
+    const id = project.nextTaskId;
+    const ref = project.tasks.find((t) => t.id === selectedTaskId);
+    const newTask: TaskItem = {
+      id,
+      name: customName ?? (milestone ? 'New Milestone' : 'New Task'),
+      durationDays: milestone ? 0 : 2,
+      percentComplete: 0,
+      outlineLevel: outlineLevel ?? ref?.outlineLevel ?? 1,
+      milestone,
+      summary: false,
+      scheduleMode: 'fixed_duration',
+      constraintType: 'ASAP',
+      priority: 500,
+      notes: '',
+      dependencies: [],
+      levelingDelayDays: 0,
+      wbs: '',
+      earlyStartDay: 0,
+      earlyFinishDay: 0,
+      lateStartDay: 0,
+      lateFinishDay: 0,
+      totalSlackDays: 0,
+      critical: false,
+      missedDeadline: false,
+      workHours: 0,
+    };
+    execCommand({
+      label: `Add ${newTask.name}`,
+      apply: (p) => ({ ...p, tasks: [...p.tasks, newTask], nextTaskId: Math.max(p.nextTaskId, id + 1) }),
+      revert: (p) => ({ ...p, tasks: p.tasks.filter((t) => t.id !== id) }),
+    });
+    setSelectedTaskId(id);
+    notify(`Added ${newTask.name}`);
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedTaskId === null) return;
+    const idx = project.tasks.findIndex((t) => t.id === selectedTaskId);
+    const target = project.tasks[idx];
+    if (!target) return;
+    execCommand({
+      label: `Delete ${target.name}`,
+      apply: (p) => ({
+        ...p,
+        tasks: p.tasks
+          .filter((t) => t.id !== target.id)
+          .map((t) => ({
+            ...t,
+            dependencies: t.dependencies.filter((d) => d.predecessorId !== target.id),
+          })),
+      }),
+      revert: (p) => {
+        const next = [...p.tasks];
+        next.splice(Math.max(0, idx), 0, target);
+        return { ...p, tasks: next };
+      },
+    });
+    setSelectedTaskId(null);
+    notify(`Deleted ${target.name}`);
+  };
+
+  const handleAssignResource = (taskId: number, resourceId: number, units: number) => {
+    const id = project.nextAssignmentId;
+    execCommand({
+      label: 'Assign resource',
+      apply: (p) => ({
+        ...p,
+        assignments: [...p.assignments, { id, taskId, resourceId, units, contour: 'flat' }],
+        nextAssignmentId: p.nextAssignmentId + 1,
+      }),
+      revert: (p) => ({
+        ...p,
+        assignments: p.assignments.filter((a) => a.id !== id),
+      }),
+    });
+    notify('Resource assigned');
+  };
+
+  const handleExportXml = () => {
+    triggerDownload(
+      `${project.title.replace(/\s+/g, '_')}.xml`,
+      exportProjectToMspXml(scheduled.project),
+      'application/xml'
+    );
+    notify('Exported MS Project XML');
+  };
+
+  const handleExportCsv = () => {
+    triggerDownload(
+      `${project.title.replace(/\s+/g, '_')}.csv`,
+      exportProjectToCsv(scheduled.project),
+      'text/csv'
+    );
+    notify('Exported Task Schedule CSV');
+  };
+
+  const handleExportLinuxZip = async () => {
+    await downloadLinuxProjectZip();
+    notify('Downloaded GanttRight-1.0.0-linux.zip');
+  };
+
+  const handleCommand = (cmd: string) => {
+    const sel = project.tasks.find((t) => t.id === selectedTaskId);
+    switch (cmd) {
+      case 'save':
+      case 'export_xml':
+        handleExportXml();
+        break;
+      case 'export_csv':
+        handleExportCsv();
+        break;
+      case 'export_pdf':
+        window.print();
+        break;
+      case 'undo':
+        undo();
+        break;
+      case 'redo':
+        redo();
+        break;
+      case 'view_gantt':
+        setActiveView('gantt');
+        break;
+      case 'view_network':
+        setActiveView('network');
+        break;
+      case 'view_wbs':
+        setActiveView('wbs');
+        break;
+      case 'view_resources':
+        setActiveView('resources');
+        break;
+      case 'view_task_usage':
+        setActiveView('task_usage');
+        break;
+      case 'view_resource_usage':
+        setActiveView('resource_usage');
+        break;
+      case 'view_report':
+        setActiveView('report');
+        break;
+      case 'insert_task':
+        handleAddTask(false);
+        break;
+      case 'insert_milestone':
+        handleAddTask(true);
+        break;
+      case 'insert_summary':
+        handleAddTask(false, 0, 'New Phase');
+        break;
+      case 'delete_task':
+        handleDeleteSelected();
+        break;
+      case 'cut':
+        if (sel) {
+          setClipboardTask(sel);
+          handleDeleteSelected();
+        }
+        break;
+      case 'copy':
+        if (sel) {
+          setClipboardTask(sel);
+          notify(`Copied '${sel.name}'`);
+        }
+        break;
+      case 'paste':
+        if (clipboardTask) {
+          handleAddTask(clipboardTask.milestone, clipboardTask.outlineLevel, `${clipboardTask.name} (copy)`);
+        }
+        break;
+      case 'toggle_bold':
+        if (sel) handleEditTask(sel.id, { bold: !sel.bold });
+        break;
+      case 'toggle_italic':
+        if (sel) handleEditTask(sel.id, { italic: !sel.italic });
+        break;
+      case 'highlight_bar':
+        if (sel) handleEditTask(sel.id, { highlight: !sel.highlight });
+        break;
+      case 'mark_on_track':
+        if (sel) handleEditTask(sel.id, { percentComplete: 100 });
+        break;
+      case 'indent':
+        if (sel) handleEditTask(sel.id, { outlineLevel: Math.min(4, sel.outlineLevel + 1) });
+        break;
+      case 'outdent':
+        if (sel && sel.outlineLevel > 0) handleEditTask(sel.id, { outlineLevel: sel.outlineLevel - 1 });
+        break;
+      case 'link_tasks':
+        if (selectedTaskId !== null) {
+          const idx = project.tasks.findIndex((t) => t.id === selectedTaskId);
+          if (idx > 0) handleAddLink(project.tasks[idx - 1].id, selectedTaskId, 'FS', 0);
+        }
+        break;
+      case 'unlink_tasks':
+        if (sel && sel.dependencies.length > 0) {
+          handleRemoveLink(sel.id, sel.dependencies[sel.dependencies.length - 1].predecessorId);
+        }
+        break;
+      case 'inspect_task':
+      case 'toggle_inspector':
+        setSettings((s) => ({ ...s, showInspector: !s.showInspector }));
+        break;
+      case 'toggle_critical':
+      case 'filter_critical':
+        setSettings((s) => ({ ...s, showCritical: !s.showCritical }));
+        break;
+      case 'level_all': {
+        const res = levelProjectResources(scheduled.project);
+        setProject(res.project);
+        notify(`Leveling complete (${res.shifts} task-day shifts applied)`);
+        break;
+      }
+      case 'clear_leveling':
+        setProject((prev) =>
+          scheduleProject({
+            ...prev,
+            tasks: prev.tasks.map((t) => ({ ...t, levelingDelayDays: 0 })),
+          }).project
+        );
+        notify('Cleared leveling delays');
+        break;
+      case 'add_resource': {
+        const id = project.nextResourceId;
+        setProject((prev) => ({
+          ...prev,
+          resources: [
+            ...prev.resources,
+            {
+              id,
+              name: `Team Member ${id}`,
+              initials: `T${id}`,
+              type: 'work',
+              maxUnits: 1.0,
+              standardRate: 90,
+              overtimeRate: 135,
+              group: 'General',
+              email: '',
+            },
+          ],
+          nextResourceId: id + 1,
+        }));
+        setActiveView('resources');
+        notify('Added new resource');
+        break;
+      }
+      case 'assign_resource':
+        setSettings((s) => ({ ...s, showInspector: true }));
+        setActiveView('gantt');
+        break;
+      case 'set_baseline':
+        setProject((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((t) => ({
+            ...t,
+            baselineStartDay: t.earlyStartDay,
+            baselineFinishDay: t.earlyFinishDay,
+          })),
+        }));
+        notify('Baseline saved for all tasks');
+        break;
+      case 'recalculate':
+        setProject((prev) => scheduleProject(prev).project);
+        notify('Schedule recalculated');
+        break;
+      case 'zoom_in':
+        setSettings((s) => ({ ...s, zoomPxPerDay: Math.min(72, s.zoomPxPerDay + 6) }));
+        break;
+      case 'zoom_out':
+        setSettings((s) => ({ ...s, zoomPxPerDay: Math.max(16, s.zoomPxPerDay - 6) }));
+        break;
+      case 'zoom_fit':
+        setSettings((s) => ({ ...s, zoomPxPerDay: 28 }));
+        break;
+      case 'toggle_ribbon':
+        setSettings((s) => ({ ...s, ribbon: { ...s.ribbon, collapsed: !s.ribbon.collapsed } }));
+        break;
+      case 'open_options':
+        setOptionsOpen(true);
+        break;
+      case 'project_info':
+        setBackstageSection('info');
+        break;
+      case 'open_about':
+        setBackstageSection('about');
+        break;
+      case 'open_shortcuts':
+        notify('Shortcuts: Ctrl+Z Undo · Ctrl+Y Redo · Ctrl+S Export XML · Alt KeyTips');
+        break;
+      default:
+        notify(`Action ready in exported Linux app (${cmd})`);
+        break;
+    }
+  };
+
+  const handleEditResource = (id: number, patch: Partial<ResourceItem>) => {
+    setProject((prev) => ({
+      ...prev,
+      resources: prev.resources.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    }));
+  };
+
+  const handleDeleteResource = (id: number) => {
+    setProject((prev) => ({
+      ...prev,
+      resources: prev.resources.filter((r) => r.id !== id),
+      assignments: prev.assignments.filter((a) => a.resourceId !== id),
+    }));
+    notify('Resource removed');
+  };
+
+  const finishDay = Math.max(0, ...scheduled.project.tasks.map((t) => t.earlyFinishDay));
+
+  return (
+    <div
+      className="h-screen flex flex-col overflow-hidden"
+      style={{ background: tokens.windowBg, color: tokens.text }}
+    >
+      <FluentRibbon
+        projectTitle={scheduled.project.title}
+        ribbon={settings.ribbon}
+        tokens={tokens}
+        canUndo={undoStack.current.length > 0}
+        canRedo={redoStack.current.length > 0}
+        showCritical={settings.showCritical}
+        showInspector={settings.showInspector}
+        keytipsVisible={keytipsVisible}
+        onCommand={handleCommand}
+        onOpenBackstage={(sec) => setBackstageSection(sec ?? 'info')}
+        onToggleCollapse={() =>
+          setSettings((s) => ({ ...s, ribbon: { ...s.ribbon, collapsed: !s.ribbon.collapsed } }))
+        }
+        onExportLinuxZip={handleExportLinuxZip}
+      />
+
+      {activeView === 'gantt' ? (
+        <GanttSplitView
+          project={scheduled.project}
+          overallocations={scheduled.overallocations}
+          selectedTaskId={selectedTaskId}
+          zoomPxPerDay={settings.zoomPxPerDay}
+          showCritical={settings.showCritical}
+          showInspector={settings.showInspector}
+          tokens={tokens}
+          onSelectTask={setSelectedTaskId}
+          onEditTask={handleEditTask}
+          onAddLink={handleAddLink}
+          onRemoveLink={handleRemoveLink}
+          onAssignResource={handleAssignResource}
+        />
+      ) : (
+        <OtherViews
+          view={activeView}
+          project={scheduled.project}
+          overallocations={scheduled.overallocations}
+          tokens={tokens}
+          onEditResource={handleEditResource}
+          onAddResource={() => handleCommand('add_resource')}
+          onDeleteResource={handleDeleteResource}
+          onSelectTaskForGantt={(id) => {
+            setSelectedTaskId(id);
+            setActiveView('gantt');
+          }}
+        />
+      )}
+
+      {/* Status Bar */}
+      <footer
+        className="h-7 px-3 border-t flex items-center justify-between gap-4 text-[11px] shrink-0 select-none"
+        style={{ background: tokens.surfaceAlt, borderColor: tokens.border, color: tokens.muted }}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="truncate font-mono tabular-nums">
+            {scheduled.project.tasks.length} tasks · {scheduled.criticalIds.length} critical · Finish{' '}
+            {fmtShortDate(scheduled.project.startDate, finishDay, scheduled.project.holidays)}
+            {scheduled.overallocations.length > 0
+              ? ` · ${scheduled.overallocations.length} overalloc day(s)`
+              : ''}
+          </span>
+          {notice && (
+            <span className="font-semibold truncate" style={{ color: tokens.accent }}>
+              {notice}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-0.5">
+            {(
+              [
+                { id: 'gantt', icon: BarChart3, title: 'Gantt Chart' },
+                { id: 'network', icon: GitBranch, title: 'Network Diagram' },
+                { id: 'resources', icon: Users, title: 'Resource Sheet' },
+                { id: 'resource_usage', icon: FileSpreadsheet, title: 'Resource Usage' },
+                { id: 'wbs', icon: FolderTree, title: 'WBS View' },
+              ] as const
+            ).map(({ id, icon: Icon, title }) => (
+              <button
+                key={id}
+                type="button"
+                title={title}
+                onClick={() => setActiveView(id)}
+                className="p-1 rounded cursor-pointer transition-colors"
+                style={{
+                  background: activeView === id ? tokens.hover : 'transparent',
+                  color: activeView === id ? tokens.accent : tokens.muted,
+                }}
+              >
+                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden sm:flex items-center gap-2">
+            <span className="font-mono tabular-nums">{settings.zoomPxPerDay}px/d</span>
+            <input
+              type="range"
+              min={16}
+              max={72}
+              value={settings.zoomPxPerDay}
+              onChange={(e) => setSettings((s) => ({ ...s, zoomPxPerDay: Number(e.target.value) }))}
+              className="w-24 accent-[#0F6CBD] cursor-pointer"
+              aria-label="Gantt zoom slider"
+            />
+          </div>
+        </div>
+      </footer>
+
+      {backstageSection && (
+        <BackstageView
+          initialSection={backstageSection}
+          project={scheduled.project}
+          overallocations={scheduled.overallocations}
+          tokens={tokens}
+          onClose={() => setBackstageSection(null)}
+          onNewProject={() => {
+            undoStack.current = [];
+            redoStack.current = [];
+            setProject(createSampleProjectData());
+            notify('Loaded clean starter project');
+          }}
+          onImportXml={(xmlText) => {
+            const imported = importMspXmlToProject(xmlText);
+            if (imported) {
+              undoStack.current = [];
+              redoStack.current = [];
+              setProject(imported);
+              notify(`Imported '${imported.title}'`);
+            } else {
+              notify('Could not parse XML file');
+            }
+          }}
+          onExportXml={handleExportXml}
+          onExportCsv={handleExportCsv}
+          onExportLinuxZip={handleExportLinuxZip}
+          onOpenOptions={() => setOptionsOpen(true)}
+          onNotify={notify}
+        />
+      )}
+
+      {optionsOpen && (
+        <OptionsModal
+          settings={settings}
+          tokens={tokens}
+          onSave={(next) => {
+            setSettings(next);
+            setOptionsOpen(false);
+            notify('Saved preferences & ribbon layout');
+          }}
+          onClose={() => setOptionsOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

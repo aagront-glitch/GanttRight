@@ -1,0 +1,144 @@
+"""Unit tests for calendar arithmetic, CPM forward/backward pass, lag/lead, constraints, and leveling."""
+
+from __future__ import annotations
+
+import unittest
+from datetime import date, datetime
+
+from ganttcraft.core.calendar import default_standard_calendar
+from ganttcraft.core.commands import (
+    AddTaskCommand,
+    CommandStack,
+    DeleteTaskCommand,
+    EditTaskFieldCommand,
+)
+from ganttcraft.core.models import (
+    Assignment,
+    ConstraintType,
+    ContourType,
+    Dependency,
+    LinkType,
+    Project,
+    Resource,
+    ResourceType,
+    ScheduleMode,
+    Task,
+)
+from ganttcraft.core.scheduler import Scheduler, detect_overallocations, level_resources
+
+
+class TestScheduler(unittest.TestCase):
+    def _make_project(self) -> Project:
+        cal = default_standard_calendar()
+        return Project(
+            title="Test",
+            start_date=datetime(2026, 1, 5, 9, 0),  # Monday
+            calendars={cal.calendar_id: cal},
+        )
+
+    def test_calendar_skips_weekend_and_holiday(self) -> None:
+        cal = default_standard_calendar()
+        cal.add_holiday("Day Off", date(2026, 1, 12))  # Monday holiday
+        start = datetime(2026, 1, 9, 9, 0)  # Friday
+        # 2 working days from Fri 09:00 skips Sat/Sun + Mon holiday -> Tue 18:00
+        finish = cal.add_working_minutes(start, 960)
+        self.assertEqual(finish, datetime(2026, 1, 13, 18, 0))
+
+    def test_critical_path_and_float(self) -> None:
+        p = self._make_project()
+        p.tasks = [
+            Task(id=1, name="Long Path A", duration_minutes=1440),  # 3d
+            Task(id=2, name="Long Path B", duration_minutes=960, dependencies=[Dependency(1, LinkType.FS)]),  # 2d
+            Task(id=3, name="Short Parallel", duration_minutes=480),  # 1d -> 4d slack
+            Task(id=4, name="Finish", duration_minutes=0, milestone=True, dependencies=[Dependency(2), Dependency(3)]),
+        ]
+        res = Scheduler(p).schedule()
+        self.assertIn(1, res.critical_task_ids)
+        self.assertIn(2, res.critical_task_ids)
+        self.assertIn(4, res.critical_task_ids)
+        self.assertNotIn(3, res.critical_task_ids)
+        t3 = p.get_task(3)
+        assert t3 is not None
+        self.assertEqual(t3.total_slack_minutes, 1920)  # 4 days slack
+
+    def test_dependency_types_ss_ff_sf_and_lag_lead(self) -> None:
+        p = self._make_project()
+        t1 = Task(id=1, name="Alpha", duration_minutes=960)  # Mon-Tue
+        t2 = Task(id=2, name="SS+1d", duration_minutes=480, dependencies=[Dependency(1, LinkType.SS, lag_minutes=480)])  # Starts Tue
+        t3 = Task(id=3, name="FS-1d lead", duration_minutes=480, dependencies=[Dependency(1, LinkType.FS, lag_minutes=-480)])  # Starts Tue
+        t4 = Task(id=4, name="FF", duration_minutes=480, dependencies=[Dependency(1, LinkType.FF)])  # Must finish Tue 18:00
+        t5 = Task(id=5, name="SF+1d", duration_minutes=480, dependencies=[Dependency(1, LinkType.SF, lag_minutes=480)])  # Finish >= Tue 09:00
+        p.tasks = [t1, t2, t3, t4, t5]
+        Scheduler(p).schedule()
+        self.assertEqual(t2.early_start, datetime(2026, 1, 6, 9, 0))
+        self.assertEqual(t3.early_start, datetime(2026, 1, 6, 9, 0))
+        self.assertEqual(t4.early_finish, t1.early_finish)
+        # 480 working minutes from Mon 09:00 completes at end of working day Mon 18:00
+        self.assertEqual(t5.early_finish, datetime(2026, 1, 5, 18, 0))
+
+    def test_constraint_snet_and_deadline_flag(self) -> None:
+        p = self._make_project()
+        t = Task(
+            id=1,
+            name="Delayed Task",
+            duration_minutes=960,
+            constraint_type=ConstraintType.SNET,
+            constraint_date=datetime(2026, 1, 8, 9, 0),  # Thu
+            deadline=datetime(2026, 1, 8, 18, 0),        # Thu (misses by 1 day)
+        )
+        p.tasks = [t]
+        Scheduler(p).schedule()
+        self.assertEqual(t.early_start, datetime(2026, 1, 8, 9, 0))
+        self.assertTrue(t.missed_deadline)
+
+    def test_resource_leveling_resolves_overallocation(self) -> None:
+        p = self._make_project()
+        r = Resource(id=1, name="Dev", resource_type=ResourceType.WORK, max_units=1.0)
+        t_high = Task(id=1, name="High Priority", duration_minutes=480, priority=900)
+        t_low = Task(id=2, name="Low Priority", duration_minutes=480, priority=200)
+        p.resources = [r]
+        p.tasks = [t_high, t_low]
+        p.assignments = [
+            Assignment(id=1, task_id=1, resource_id=1, units=1.0),
+            Assignment(id=2, task_id=2, resource_id=1, units=1.0),
+        ]
+        Scheduler(p).schedule()
+        self.assertEqual(len(detect_overallocations(p)), 1)
+        delays = level_resources(p)
+        self.assertGreater(delays, 0)
+        self.assertEqual(len(detect_overallocations(p)), 0)
+        self.assertGreater(t_low.early_start, t_high.early_start)
+
+    def test_effort_mode_and_contour_weights(self) -> None:
+        p = self._make_project()
+        r = Resource(id=1, name="Engineer", resource_type=ResourceType.WORK, max_units=2.0)
+        t = Task(id=1, name="Feature", duration_minutes=960, work_minutes=960, schedule_mode=ScheduleMode.FIXED_WORK)
+        a = Assignment(id=1, task_id=1, resource_id=1, units=2.0, contour=ContourType.FRONT_LOADED)
+        p.resources = [r]
+        p.tasks = [t]
+        p.assignments = [a]
+        p.recalculate_task_effort(t)
+        self.assertEqual(t.duration_minutes, 480)
+        weights = a.contour_weights(3)
+        self.assertAlmostEqual(sum(weights), 1.0, places=5)
+        self.assertGreater(weights[0], weights[-1])
+
+    def test_command_stack_undo_redo(self) -> None:
+        p = self._make_project()
+        stack = CommandStack()
+        t = Task(id=1, name="Initial", duration_minutes=480)
+        stack.push(AddTaskCommand(t), p)
+        stack.push(EditTaskFieldCommand(1, "name", "Renamed"), p)
+        stack.push(DeleteTaskCommand(1), p)
+        self.assertEqual(len(p.tasks), 0)
+        stack.undo(p)
+        self.assertEqual(len(p.tasks), 1)
+        self.assertEqual(p.tasks[0].name, "Renamed")
+        stack.undo(p)
+        self.assertEqual(p.tasks[0].name, "Initial")
+        stack.redo(p)
+        self.assertEqual(p.tasks[0].name, "Renamed")
+
+
+if __name__ == "__main__":
+    unittest.main()

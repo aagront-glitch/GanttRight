@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.ganttcraft.Desktop</id>
+  <name>GanttRight</name>
+  <summary>Clean-room desktop project management and CPM scheduling for Linux</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      GanttRight is a self-contained Linux desktop project management application featuring a
+      Critical Path Method (CPM) scheduling engine, working-time calendars, resource leveling,
+      MS Project XML and MPX interoperability, and a customizable Fluent-style ribbon interface.
+    </p>
+  </description>
+  <categories>
+    <category>Office</category>
+    <category>ProjectManagement</category>
+  </categories>
+  <provides>
+    <binary>ganttcraft</binary>
+  </provides>
+  <releases>
+    <release version="1.0.0" date="2026-12-29">
+      <description><p>Initial release with CPM engine, Fluent ribbon, XML/MPX/CSV/PDF support, and AppImage packaging.</p></description>
+    </release>
+  </releases>
+</component>

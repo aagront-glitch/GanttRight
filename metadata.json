@@ -1,0 +1,6 @@
+{
+  "name": "QtForge — Linux PyQt App Studio",
+  "description": "Design, preview, edit, and export native Linux Python PyQt6 and PyQt5 desktop applications with packaging scripts and FreeDesktop integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
