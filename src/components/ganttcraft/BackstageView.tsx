@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Check, Clock, Copy, Download, FileJson, HardDrive, Save, Upload } from 'lucide-react';
-import { getLinuxSourceFiles } from '../../ganttcraft/linuxBundle';
+import { BASELINED_LINUX_RELEASE, getLinuxSourceFiles } from '../../ganttcraft/linuxBundle';
 import { fmtShortDate, type OverallocationSlot } from '../../ganttcraft/scheduler';
 import { formatBaselineTimestamp, type ProjectData, type ThemeTokens } from '../../ganttcraft/types';
 import { renderHighlightedLine } from '../../utils/highlight';
@@ -176,7 +176,7 @@ export function BackstageView({
                 style={{ background: tokens.accent }}
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                Download Complete Linux PyQt6 + AppImage Source (.zip)
+                Download Baselined Linux Release — {BASELINED_LINUX_RELEASE.label} (.zip)
               </button>
               <button
                 type="button"
@@ -184,7 +184,7 @@ export function BackstageView({
                 className="px-4 py-2 text-xs font-medium rounded border cursor-pointer"
                 style={{ borderColor: tokens.border }}
               >
-                Browse Linux Source Files ({linuxFiles.length})
+                Browse Baselined Linux Source ({linuxFiles.length})
               </button>
             </div>
           </div>
@@ -375,8 +375,8 @@ export function BackstageView({
             <div className="space-y-3">
               {[
                 {
-                  title: 'Linux Desktop App (PyQt6 + AppImage + Tests)',
-                  desc: `Full verified source tree (${linuxFiles.length} files), packaging/build_appimage.sh, .desktop, AppStream XML, fixtures, README, DECISIONS.md, and RIBBON_LAYOUT.md.`,
+                  title: `Linux Desktop App — ${BASELINED_LINUX_RELEASE.label} (Latest Baselined)`,
+                  desc: `Packaged baselined release (${linuxFiles.length} source files, no nested zip): PyQt6 app, packaging/build_appimage.sh, .desktop, AppStream XML, tests, README.md, and README.txt.`,
                   cta: 'Download .zip',
                   action: onExportLinuxZip,
                 },
@@ -426,9 +426,9 @@ export function BackstageView({
           <div className="flex flex-col h-full min-h-[540px] gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h1 className="text-xl font-bold">Linux PyQt6 Source Tree</h1>
+                <h1 className="text-xl font-bold">Linux PyQt6 Source Tree ({BASELINED_LINUX_RELEASE.label} — Baselined)</h1>
                 <p className="text-xs mt-0.5" style={{ color: tokens.muted }}>
-                  Exact verified codebase (`13/13` Python tests passing) bundled directly for download.
+                  Latest baselined release (`14/14` Python tests passing). Packaged cleanly without any nested `.zip` archive.
                 </p>
               </div>
               <button

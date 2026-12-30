@@ -12,7 +12,7 @@ import { GanttSplitView } from './components/ganttcraft/GanttSplitView';
 import { OptionsModal } from './components/ganttcraft/OptionsModal';
 import { OtherViews } from './components/ganttcraft/OtherViews';
 import { SaveBaselineModal } from './components/ganttcraft/SaveBaselineModal';
-import { downloadLinuxProjectZip } from './ganttcraft/linuxBundle';
+import { BASELINED_LINUX_RELEASE, downloadLinuxProjectZip } from './ganttcraft/linuxBundle';
 import {
   createSampleProjectData,
   exportProjectToCsv,
@@ -476,7 +476,7 @@ export default function App() {
 
   const handleExportLinuxZip = async () => {
     await downloadLinuxProjectZip();
-    notify('Downloaded GanttRight-1.0.0-linux.zip');
+    notify(`Downloaded baselined ${BASELINED_LINUX_RELEASE.label} (${BASELINED_LINUX_RELEASE.zipFilename})`);
   };
 
   const handleCommand = (cmd: string) => {
