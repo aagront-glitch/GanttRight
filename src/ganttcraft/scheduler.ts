@@ -61,27 +61,39 @@ export function createSampleProjectData(): ProjectData {
   return scheduleProject(base).project;
 }
 
-export function addWorkingDaysToDate(startIso: string, workingDays: number, holidays: string[]): Date {
+export function addWorkingDaysToDate(
+  startIso: string,
+  workingDays: number,
+  holidays: string[],
+  workingWeekdays: number[] = [1, 2, 3, 4, 5]
+): Date {
   const holidaySet = new Set(holidays);
+  const activeDays = new Set(workingWeekdays.length > 0 ? workingWeekdays : [1, 2, 3, 4, 5]);
   const d = new Date(`${startIso}T09:00:00`);
   let remaining = Math.max(0, Math.round(workingDays));
-  while (remaining > 0) {
+  let guard = 0;
+  while (remaining > 0 && guard < 3650) {
     d.setDate(d.getDate() + 1);
     const iso = d.toISOString().slice(0, 10);
-    const wd = d.getDay();
-    if (wd !== 0 && wd !== 6 && !holidaySet.has(iso)) {
+    if (activeDays.has(d.getDay()) && !holidaySet.has(iso)) {
       remaining -= 1;
     }
+    guard += 1;
   }
   return d;
 }
 
-export function fmtShortDate(startIso: string, workingDayOffset: number, holidays: string[]): string {
-  const d = addWorkingDaysToDate(startIso, workingDayOffset, holidays);
+export function fmtShortDate(
+  startIso: string,
+  workingDayOffset: number,
+  holidays: string[],
+  workingWeekdays: number[] = [1, 2, 3, 4, 5]
+): string {
+  const d = addWorkingDaysToDate(startIso, workingDayOffset, holidays, workingWeekdays);
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-export function scheduleProject(input: ProjectData): ScheduleSummary {
+export function scheduleProject(input: ProjectData, hoursPerDay = 8): ScheduleSummary {
   const tasks: TaskItem[] = input.tasks.map((t) => ({
     ...t,
     dependencies: t.dependencies.map((d) => ({ ...d })),
@@ -185,7 +197,7 @@ export function scheduleProject(input: ProjectData): ScheduleSummary {
         const res = input.resources.find((r) => r.id === a.resourceId);
         return res?.type === 'work' ? sum + a.units : sum;
       }, 0);
-    task.workHours = task.milestone ? 0 : Math.round(dur * 8 * (assignedUnits || 0));
+    task.workHours = task.milestone ? 0 : Math.round(dur * hoursPerDay * (assignedUnits || 0));
   }
 
   const projectFinish = Math.max(0, ...leaves.map((t) => t.earlyFinishDay));

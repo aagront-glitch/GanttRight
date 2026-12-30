@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QKeySequence, QShortcut
+from PyQt6.QtGui import QColor, QFont, QKeySequence, QShortcut
 from PyQt6.QtPrintSupport import QPrinter
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -42,14 +43,24 @@ from ..core.commands import (
     EditTaskFieldCommand,
     RemoveDependencyCommand,
 )
-from ..core.models import Dependency, LinkType, Project, Resource, ResourceType, Task
+from ..core.models import Dependency, LinkType, Project, Resource, ResourceType, Task, get_baseline_label
 from ..core.scheduler import Scheduler, level_resources
-from ..io.config_store import AppConfig, load_config, save_config
+from ..io.config_store import (
+    COLUMN_LABELS,
+    AppConfig,
+    duration_unit_suffix,
+    format_duration_minutes,
+    load_config,
+    save_config,
+    unit_to_minutes,
+)
 from ..io.csv_export import export_tasks_csv
 from ..io.mpx import import_mpx_text
 from ..io.sample_project import create_sample_project
 from ..io.xml_msp import export_msp_xml, import_msp_xml
 from .backstage import BackstageView
+from .baseline_dialog import SaveBaselineDialog
+from .file_settings_dialog import FileSettingsDialog
 from .gantt_widget import GanttChartWidget
 from .network_widget import NetworkDiagramWidget
 from .options_dialog import OptionsDialog
@@ -110,7 +121,7 @@ class MainWindow(QMainWindow):
         self.task_table.currentCellChanged.connect(self._on_task_row_changed)
         self.gantt_split.addWidget(self.task_table)
 
-        self.gantt_chart = GanttChartWidget(self.project, self.config.theme)
+        self.gantt_chart = GanttChartWidget(self.project, self.config.theme, self.config.file_settings)
         self.gantt_chart.set_zoom(self.config.gantt_zoom_px_per_day)
         self.gantt_chart.task_selected.connect(self._select_task_by_id)
         self.gantt_chart.link_requested.connect(self._on_drag_link)
@@ -207,24 +218,147 @@ class MainWindow(QMainWindow):
         self.gantt_chart.update()
         self.network_widget.update()
 
+    def _active_columns(self) -> List[str]:
+        cols = [c for c in self.config.file_settings.visible_columns if c in COLUMN_LABELS]
+        return cols or ["wbs", "name", "duration", "percent", "predecessors"]
+
+    def _cell_text_for_column(self, task: Task, col_id: str) -> str:
+        fs = self.config.file_settings
+        if col_id == "id":
+            return str(task.id)
+        if col_id == "wbs":
+            return task.wbs
+        if col_id == "name":
+            return ("  " * task.outline_level) + task.name
+        if col_id == "duration":
+            return format_duration_minutes(
+                task.effective_duration_minutes(),
+                fs.duration_unit,
+                fs.hours_per_day,
+                fs.days_per_week,
+            )
+        if col_id == "percent":
+            return str(task.percent_complete)
+        if col_id == "predecessors":
+            return ",".join(f"{d.predecessor_id}{d.link_type.value}" for d in task.dependencies)
+        if col_id == "start":
+            return task.early_start.strftime("%b %d") if task.early_start else ""
+        if col_id == "finish":
+            return task.early_finish.strftime("%b %d") if task.early_finish else ""
+        if col_id == "slack":
+            return format_duration_minutes(
+                task.total_slack_minutes,
+                fs.duration_unit,
+                fs.hours_per_day,
+                fs.days_per_week,
+            )
+        if col_id == "priority":
+            return str(task.priority)
+        if col_id == "resources":
+            names = []
+            for asn in self.project.task_assignments(task.id):
+                res = self.project.get_resource(asn.resource_id)
+                if res:
+                    names.append(res.initials or res.name)
+            return ", ".join(names)
+        if col_id == "constraint":
+            return task.constraint_type.value
+        return ""
+
     def refresh_all(self) -> None:
+        fs = self.config.file_settings
+        self.project.hours_per_day = fs.hours_per_day
+        self.project.minutes_per_day = max(60, int(round(fs.hours_per_day * 60)))
         result = Scheduler(self.project).schedule()
+
+        cols = self._active_columns()
+        headers = [
+            f"Dur ({duration_unit_suffix(fs.duration_unit)})" if c == "duration" else COLUMN_LABELS[c]
+            for c in cols
+        ]
         self._updating_table = True
-        self.task_table.setRowCount(len(self.project.tasks))
+        pal = get_palette(self.config.theme)
+        table_font = QFont(fs.table_font_family or self.font().family(), fs.table_font_size)
+        self.task_table.setFont(table_font)
+        hdr_bg = fs.table_header_bg or pal.surface_alt
+        hdr_fg = fs.table_header_text_color or pal.muted
+        self.task_table.horizontalHeader().setStyleSheet(
+            f"QHeaderView::section {{ background-color: {hdr_bg}; color: {hdr_fg}; border: none; border-right: 1px solid {pal.border}; border-bottom: 1px solid {pal.border}; padding: 4px; }}"
+        )
+        self.task_table.setAlternatingRowColors(fs.show_alternating_rows)
+        self.task_table.setColumnCount(len(cols))
+        self.task_table.setHorizontalHeaderLabels(headers)
+        if "name" in cols:
+            self.task_table.horizontalHeader().setSectionResizeMode(cols.index("name"), QHeaderView.ResizeMode.Stretch)
+
+        show_sum = fs.show_project_summary_task
+        sum_offset = 1 if show_sum else 0
+        self.task_table.setRowCount(len(self.project.tasks) + sum_offset)
+
+        fg_color = QColor(fs.table_text_color) if fs.table_text_color else None
+        primary_bg = QColor(fs.table_row_bg) if fs.table_row_bg else None
+        alt_bg = QColor(fs.table_alternate_row_bg) if fs.table_alternate_row_bg else None
+        summary_bg = QColor(fs.table_summary_row_bg) if fs.table_summary_row_bg else QColor(pal.surface_alt)
+
+        if show_sum:
+            self.task_table.setRowHeight(0, fs.row_height)
+            bold_font = QFont(table_font)
+            bold_font.setBold(True)
+            starts = [t.early_start for t in self.project.tasks if t.early_start]
+            finishes = [t.early_finish for t in self.project.tasks if t.early_finish]
+            total_span_min = 0
+            if starts and finishes:
+                cal = self.project.calendars.get(self.project.default_calendar_id)
+                if cal is not None:
+                    total_span_min = max(0, cal.working_minutes_between(min(starts), max(finishes)))
+                else:
+                    total_span_min = max(0, int((max(finishes) - min(starts)).total_seconds() // 60))
+            leaf = [t for t in self.project.tasks if not t.summary and not t.milestone]
+            tot_d = sum(t.effective_duration_minutes() for t in leaf)
+            pct_all = int(round(sum(t.percent_complete * t.effective_duration_minutes() for t in leaf) / tot_d)) if tot_d > 0 else 0
+            for col_idx, col_id in enumerate(cols):
+                if col_id in ("id", "wbs"):
+                    txt = "0"
+                elif col_id == "name":
+                    txt = self.project.title
+                elif col_id == "duration":
+                    txt = format_duration_minutes(total_span_min, fs.duration_unit, fs.hours_per_day, fs.days_per_week)
+                elif col_id == "percent":
+                    txt = f"{pct_all}%"
+                elif col_id == "start" and starts:
+                    txt = min(starts).strftime("%b %d")
+                elif col_id == "finish" and finishes:
+                    txt = max(finishes).strftime("%b %d")
+                else:
+                    txt = "—"
+                item = QTableWidgetItem(txt)
+                item.setFont(bold_font)
+                item.setBackground(summary_bg)
+                if fg_color:
+                    item.setForeground(fg_color)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.task_table.setItem(0, col_idx, item)
+
+        readonly_cols = {"id", "wbs", "start", "finish", "slack", "resources", "constraint"}
         for row, task in enumerate(self.project.tasks):
-            wbs_item = QTableWidgetItem(task.wbs)
-            wbs_item.setFlags(wbs_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            name_item = QTableWidgetItem(("  " * task.outline_level) + task.name)
-            dur_item = QTableWidgetItem(f"{task.effective_duration_minutes() / self.project.minutes_per_day:.1f}")
-            pct_item = QTableWidgetItem(str(task.percent_complete))
-            preds = ",".join(f"{d.predecessor_id}{d.link_type.value}" for d in task.dependencies)
-            pred_item = QTableWidgetItem(preds)
-            self.task_table.setItem(row, 0, wbs_item)
-            self.task_table.setItem(row, 1, name_item)
-            self.task_table.setItem(row, 2, dur_item)
-            self.task_table.setItem(row, 3, pct_item)
-            self.task_table.setItem(row, 4, pred_item)
+            table_row = row + sum_offset
+            self.task_table.setRowHeight(table_row, fs.row_height)
+            bg = (
+                summary_bg
+                if (task.summary and fs.table_summary_row_bg)
+                else (alt_bg if (fs.show_alternating_rows and row % 2 == 1 and alt_bg) else primary_bg)
+            )
+            for col_idx, col_id in enumerate(cols):
+                item = QTableWidgetItem(self._cell_text_for_column(task, col_id))
+                if bg is not None:
+                    item.setBackground(bg)
+                if fg_color is not None:
+                    item.setForeground(fg_color)
+                if col_id in readonly_cols:
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.task_table.setItem(table_row, col_idx, item)
         self._updating_table = False
+        self.gantt_chart.set_file_settings(fs)
 
         self.resource_table.setRowCount(len(self.project.resources))
         for row, res in enumerate(self.project.resources):
@@ -262,8 +396,10 @@ class MainWindow(QMainWindow):
         )
 
     def _on_task_row_changed(self, row: int) -> None:
-        if 0 <= row < len(self.project.tasks):
-            task = self.project.tasks[row]
+        offset = 1 if self.config.file_settings.show_project_summary_task else 0
+        task_idx = row - offset
+        if 0 <= task_idx < len(self.project.tasks):
+            task = self.project.tasks[task_idx]
             self.selected_task_id = task.id
             self.gantt_chart.selected_task_id = task.id
             self.gantt_chart.update()
@@ -273,31 +409,43 @@ class MainWindow(QMainWindow):
             self.insp_notes.setPlainText(task.notes)
 
     def _select_task_by_id(self, tid: int) -> None:
+        offset = 1 if self.config.file_settings.show_project_summary_task else 0
         for row, task in enumerate(self.project.tasks):
             if task.id == tid:
-                self.task_table.setCurrentCell(row, 1)
+                self.task_table.setCurrentCell(row + offset, 1)
                 break
 
     def _on_task_cell_edited(self, item: QTableWidgetItem) -> None:
         if self._updating_table:
             return
-        row, col = item.row(), item.column()
-        if not (0 <= row < len(self.project.tasks)):
+        offset = 1 if self.config.file_settings.show_project_summary_task else 0
+        row, col = item.row() - offset, item.column()
+        cols = self._active_columns()
+        if not (0 <= row < len(self.project.tasks)) or not (0 <= col < len(cols)):
             return
         task = self.project.tasks[row]
-        if col == 1:
+        col_id = cols[col]
+        fs = self.config.file_settings
+        if col_id == "name":
             self.commands.push(EditTaskFieldCommand(task.id, "name", item.text().strip()), self.project)
-        elif col == 2:
+        elif col_id == "duration":
+            raw = item.text().strip().lower().rstrip("mhdw")
             try:
-                days = max(0.0, float(item.text()))
-                mins = int(round(days * self.project.minutes_per_day))
+                val = max(0.0, float(raw))
+                mins = unit_to_minutes(val, fs.duration_unit, fs.hours_per_day, fs.days_per_week)
                 self.commands.push(EditTaskFieldCommand(task.id, "duration_minutes", mins), self.project)
             except ValueError:
                 pass
-        elif col == 3:
+        elif col_id == "percent":
             try:
-                pct = max(0, min(100, int(item.text())))
+                pct = max(0, min(100, int(item.text().strip().rstrip("%"))))
                 self.commands.push(EditTaskFieldCommand(task.id, "percent_complete", pct), self.project)
+            except ValueError:
+                pass
+        elif col_id == "priority":
+            try:
+                prio = max(0, min(1000, int(item.text().strip())))
+                self.commands.push(EditTaskFieldCommand(task.id, "priority", prio), self.project)
             except ValueError:
                 pass
         self.refresh_all()
@@ -389,7 +537,47 @@ class MainWindow(QMainWindow):
             self._export_pdf()
         elif cmd == "options":
             self.open_options()
+        elif cmd == "file_settings":
+            self.open_file_settings(initial_tab=0)
+        elif cmd == "edit_calendars":
+            self.open_file_settings(initial_tab=3)
+        elif cmd == "set_baseline":
+            self.open_save_baseline()
         elif cmd == "recalculate":
+            self.refresh_all()
+
+    def open_save_baseline(self) -> None:
+        dialog = SaveBaselineDialog(self.project, self.selected_task_id, self)
+        dialog.exec()
+        self.refresh_all()
+        rec = self.project.baselines.get(self.project.active_baseline_slot)
+        if rec:
+            self.status_selection.setText(
+                f"Active: {get_baseline_label(rec.slot)} · saved {rec.saved_at.strftime('%b %d, %Y %I:%M %p')}"
+            )
+
+    def open_file_settings(self, initial_tab: int = 0) -> None:
+        dialog = FileSettingsDialog(self.config, self.project, self, initial_tab=initial_tab)
+        if dialog.exec():
+            self.config.file_settings = dialog.settings
+            self.config.gantt_zoom_px_per_day = dialog.zoom_px_per_day
+            self.zoom_slider.setValue(dialog.zoom_px_per_day)
+            self.project.start_date = datetime(
+                dialog.project_start.year,
+                dialog.project_start.month,
+                dialog.project_start.day,
+                self.project.start_date.hour,
+                self.project.start_date.minute,
+            )
+            self.project.status_date = datetime(
+                dialog.project_status.year,
+                dialog.project_status.month,
+                dialog.project_status.day,
+                9,
+                0,
+            )
+            self.project.custom_holidays = list(dialog.holidays)
+            save_config(self.config)
             self.refresh_all()
 
     def open_options(self) -> None:

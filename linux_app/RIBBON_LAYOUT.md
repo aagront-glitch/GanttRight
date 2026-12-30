@@ -22,8 +22,8 @@ Colored left navigation rail with: **New**, **Open**, **Save**, **Save As**, **I
 - **Assignments:** Assign *(large)*, Resource Usage *(small)*
 
 ## Project Tab (`Alt+P`)
-- **Insert:** Summary *(large)*, Set Baseline *(large)*
-- **Properties:** Project Info *(large)*, Change Time *(large)*
+- **Insert:** Summary *(large)*, Save Baseline *(large)*
+- **Properties:** Project Info *(large)*, Change Time *(large)*, File Settings *(large)* · *Dialog launcher*
 - **Schedule:** Schedule *(large)*, Critical Path *(small)*
 - **Status:** Status Date *(large)*, Update *(small)*
 

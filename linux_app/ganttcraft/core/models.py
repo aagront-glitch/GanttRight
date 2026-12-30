@@ -7,6 +7,30 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Dict, List, Optional
 
+BASELINE_SLOT_COUNT = 10  # 0 = Main Baseline, 1..9 = Baseline 1..9
+
+
+def get_baseline_label(slot: int) -> str:
+    return "Main Baseline" if slot == 0 else f"Baseline {slot}"
+
+
+@dataclass
+class BaselineTaskSnapshot:
+    """Captured start, finish, and duration for one task inside a baseline slot."""
+
+    start: Optional[datetime]
+    finish: Optional[datetime]
+    duration_minutes: int
+
+
+@dataclass
+class BaselineRecord:
+    """A saved project baseline snapshot with last-saved timestamp."""
+
+    slot: int
+    saved_at: datetime
+    tasks: Dict[int, BaselineTaskSnapshot] = field(default_factory=dict)
+
 
 class LinkType(str, Enum):
     """Task dependency relationship types."""
@@ -175,9 +199,53 @@ class Project:
     assignments: List[Assignment] = field(default_factory=list)
     calendars: Dict[str, "CalendarRef"] = field(default_factory=dict)  # type: ignore[name-defined]
     custom_holidays: List[date] = field(default_factory=list)
+    baselines: Dict[int, BaselineRecord] = field(default_factory=dict)
+    active_baseline_slot: int = 0
     next_task_id: int = 1
     next_resource_id: int = 1
     next_assignment_id: int = 1
+
+    def save_baseline(
+        self,
+        slot: int,
+        task_ids: Optional[List[int]] = None,
+        set_active: bool = True,
+        saved_at: Optional[datetime] = None,
+    ) -> BaselineRecord:
+        """Capture task schedules into slot 0 (Main Baseline) or 1..9 with a timestamp."""
+        if not (0 <= slot < BASELINE_SLOT_COUNT):
+            raise ValueError(f"Baseline slot must be between 0 and {BASELINE_SLOT_COUNT - 1}")
+        ts = saved_at or datetime.now()
+        existing = self.baselines.get(slot)
+        snaps: Dict[int, BaselineTaskSnapshot] = dict(existing.tasks) if (task_ids is not None and existing) else {}
+        id_filter = set(task_ids) if task_ids is not None else None
+        for task in self.tasks:
+            if id_filter is not None and task.id not in id_filter:
+                continue
+            snap = BaselineTaskSnapshot(
+                start=task.early_start,
+                finish=task.early_finish,
+                duration_minutes=task.effective_duration_minutes(),
+            )
+            snaps[task.id] = snap
+            if slot == 0:
+                task.baseline_start = snap.start
+                task.baseline_finish = snap.finish
+                task.baseline_duration_minutes = snap.duration_minutes
+        record = BaselineRecord(slot=slot, saved_at=ts, tasks=snaps)
+        self.baselines[slot] = record
+        if set_active:
+            self.active_baseline_slot = slot
+        return record
+
+    def clear_baseline(self, slot: int) -> None:
+        """Remove a saved baseline slot (0..9)."""
+        self.baselines.pop(slot, None)
+        if slot == 0:
+            for task in self.tasks:
+                task.baseline_start = None
+                task.baseline_finish = None
+                task.baseline_duration_minutes = None
 
     def get_task(self, task_id: int) -> Optional[Task]:
         for task in self.tasks:

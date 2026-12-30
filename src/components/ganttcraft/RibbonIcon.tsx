@@ -108,6 +108,7 @@ export function RibbonIcon({ id, className }: { id: string; className?: string }
       return <CalendarClock className={cls} aria-hidden="true" />;
     case 'level_all':
     case 'clear_leveling':
+    case 'file_settings':
       return <SlidersHorizontal className={cls} aria-hidden="true" />;
     case 'set_baseline':
       return <Layers className={cls} aria-hidden="true" />;

@@ -4,6 +4,194 @@ export type ScheduleMode = 'fixed_duration' | 'fixed_units' | 'fixed_work';
 export type ResourceType = 'work' | 'material' | 'cost';
 export type ContourType = 'flat' | 'front_loaded' | 'back_loaded' | 'bell';
 export type AppTheme = 'light' | 'dark' | 'colorful';
+export type DurationUnit = 'minutes' | 'hours' | 'days' | 'weeks';
+export type GanttBarLabelMode = 'resources' | 'name' | 'duration' | 'percent' | 'none';
+export type GanttTimescaleMode = 'week_day' | 'month_week' | 'week_index';
+export type TaskColumnId =
+  | 'id'
+  | 'wbs'
+  | 'name'
+  | 'duration'
+  | 'percent'
+  | 'predecessors'
+  | 'start'
+  | 'finish'
+  | 'slack'
+  | 'priority'
+  | 'resources'
+  | 'constraint';
+
+export interface BarColorSettings {
+  taskBar: string;
+  criticalBar: string;
+  summaryBar: string;
+  milestone: string;
+  progressFill: string;
+  dependencyArrow: string;
+  criticalArrow: string;
+  statusLine: string;
+  baselineBar: string;
+}
+
+export interface WorkingTimeSettings {
+  hoursPerDay: number;
+  daysPerWeek: number;
+  workingWeekdays: number[]; // 0=Sun..6=Sat
+  morningStart: string;
+  morningEnd: string;
+  afternoonStart: string;
+  afternoonEnd: string;
+}
+
+export interface TaskTableSettings {
+  fontFamily: string; // 'system' | CSS font stack key
+  fontSize: number; // 10..18 px
+  fontColor: string; // '' = theme default
+  headerBg: string; // '' = theme default
+  headerTextColor: string; // '' = theme default
+  rowBg: string; // '' = theme default
+  alternateRowBg: string; // '' = theme default
+  summaryRowBg: string; // '' = theme default
+  showProjectSummaryTask: boolean;
+}
+
+export const TABLE_FONT_OPTIONS: { id: string; label: string; css: string }[] = [
+  { id: 'system', label: 'System Default (Sans)', css: 'inherit' },
+  { id: 'inter', label: 'Inter / Clean Sans', css: '"Inter", "Segoe UI", system-ui, sans-serif' },
+  { id: 'carlito', label: 'Carlito / Humanist Sans', css: '"Carlito", "Calibri", "Liberation Sans", sans-serif' },
+  { id: 'serif', label: 'Liberation Serif / Serif', css: '"Liberation Serif", Georgia, serif' },
+  { id: 'mono', label: 'Monospace (Tabular)', css: 'ui-monospace, "JetBrains Mono", "Liberation Mono", monospace' },
+];
+
+export function resolveTableFontCss(id?: string): string {
+  return TABLE_FONT_OPTIONS.find((f) => f.id === id)?.css ?? 'inherit';
+}
+
+export interface FileSettings {
+  durationUnit: DurationUnit;
+  visibleColumns: TaskColumnId[];
+  barColors: Partial<BarColorSettings>; // empty/missing falls back to theme token
+  barRadius: number; // 0..10
+  barHeight: number; // 12..24
+  bar3D: boolean;
+  barLabelMode: GanttBarLabelMode;
+  rowHeight: number; // 26..44
+  timescaleMode: GanttTimescaleMode;
+  showVerticalGrid: boolean;
+  showHorizontalGrid: boolean;
+  showAlternatingRows: boolean;
+  showNonWorkingShading: boolean;
+  showArrows: boolean;
+  showStatusLine: boolean;
+  showBaselineBars: boolean;
+  showProgressOverlay: boolean;
+  workingTime: WorkingTimeSettings;
+  taskTable: TaskTableSettings;
+}
+
+export interface ColumnDefinition {
+  id: TaskColumnId;
+  label: string;
+  defaultVisible: boolean;
+  width: number;
+  align: 'left' | 'right';
+}
+
+export const ALL_COLUMNS: ColumnDefinition[] = [
+  { id: 'id', label: 'ID', defaultVisible: true, width: 42, align: 'left' },
+  { id: 'wbs', label: 'WBS', defaultVisible: true, width: 58, align: 'left' },
+  { id: 'name', label: 'Task Name', defaultVisible: true, width: 190, align: 'left' },
+  { id: 'duration', label: 'Duration', defaultVisible: true, width: 78, align: 'right' },
+  { id: 'percent', label: '% Complete', defaultVisible: true, width: 62, align: 'right' },
+  { id: 'predecessors', label: 'Predecessors', defaultVisible: true, width: 92, align: 'left' },
+  { id: 'start', label: 'Start', defaultVisible: false, width: 76, align: 'left' },
+  { id: 'finish', label: 'Finish', defaultVisible: false, width: 76, align: 'left' },
+  { id: 'slack', label: 'Slack', defaultVisible: false, width: 66, align: 'right' },
+  { id: 'priority', label: 'Priority', defaultVisible: false, width: 64, align: 'right' },
+  { id: 'resources', label: 'Resources', defaultVisible: false, width: 96, align: 'left' },
+  { id: 'constraint', label: 'Constraint', defaultVisible: false, width: 78, align: 'left' },
+];
+
+export function createDefaultFileSettings(): FileSettings {
+  return {
+    durationUnit: 'days',
+    visibleColumns: ALL_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.id),
+    barColors: {},
+    barRadius: 7,
+    barHeight: 19,
+    bar3D: true,
+    barLabelMode: 'resources',
+    rowHeight: 32,
+    timescaleMode: 'week_day',
+    showVerticalGrid: true,
+    showHorizontalGrid: true,
+    showAlternatingRows: true,
+    showNonWorkingShading: true,
+    showArrows: true,
+    showStatusLine: true,
+    showBaselineBars: true,
+    showProgressOverlay: true,
+    workingTime: {
+      hoursPerDay: 8,
+      daysPerWeek: 5,
+      workingWeekdays: [1, 2, 3, 4, 5],
+      morningStart: '09:00',
+      morningEnd: '12:00',
+      afternoonStart: '13:00',
+      afternoonEnd: '18:00',
+    },
+    taskTable: {
+      fontFamily: 'system',
+      fontSize: 12,
+      fontColor: '',
+      headerBg: '',
+      headerTextColor: '',
+      rowBg: '',
+      alternateRowBg: '',
+      summaryRowBg: '',
+      showProjectSummaryTask: false,
+    },
+  };
+}
+
+export function durationUnitSuffix(unit: DurationUnit): string {
+  switch (unit) {
+    case 'minutes':
+      return 'm';
+    case 'hours':
+      return 'h';
+    case 'weeks':
+      return 'w';
+    default:
+      return 'd';
+  }
+}
+
+export function daysToUnit(days: number, unit: DurationUnit, wt: WorkingTimeSettings): number {
+  const hpd = Math.max(1, wt.hoursPerDay || 8);
+  const dpw = Math.max(1, wt.daysPerWeek || 5);
+  let raw = days;
+  if (unit === 'hours') raw = days * hpd;
+  else if (unit === 'minutes') raw = days * hpd * 60;
+  else if (unit === 'weeks') raw = days / dpw;
+  return Math.round(raw * 100) / 100;
+}
+
+export function unitToDays(val: number, unit: DurationUnit, wt: WorkingTimeSettings): number {
+  const hpd = Math.max(1, wt.hoursPerDay || 8);
+  const dpw = Math.max(1, wt.daysPerWeek || 5);
+  if (unit === 'hours') return val / hpd;
+  if (unit === 'minutes') return val / (hpd * 60);
+  if (unit === 'weeks') return val * dpw;
+  return val;
+}
+
+export function formatDuration(days: number, unit: DurationUnit, wt: WorkingTimeSettings): string {
+  const num = daysToUnit(days, unit, wt);
+  const formatted = Number.isInteger(num) ? String(num) : num.toFixed(1).replace(/\.0$/, '');
+  return `${formatted}${durationUnitSuffix(unit)}`;
+}
+
 export type ViewId =
   | 'gantt'
   | 'network'
@@ -72,6 +260,37 @@ export interface AssignmentItem {
   contour: ContourType;
 }
 
+export interface BaselineTaskSnapshot {
+  startDay: number;
+  finishDay: number;
+  durationDays: number;
+}
+
+export interface BaselineRecord {
+  slot: number; // 0 = Main Baseline, 1..9 = Baseline 1..9
+  savedAt: string; // ISO timestamp
+  tasks: Record<number, BaselineTaskSnapshot>;
+}
+
+export const BASELINE_SLOT_COUNT = 10; // 0 (Main) + 1..9
+
+export function getBaselineLabel(slot: number): string {
+  return slot === 0 ? 'Main Baseline' : `Baseline ${slot}`;
+}
+
+export function formatBaselineTimestamp(iso?: string): string {
+  if (!iso) return 'Not saved yet';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Not saved yet';
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
 export interface ProjectData {
   title: string;
   author: string;
@@ -82,6 +301,8 @@ export interface ProjectData {
   tasks: TaskItem[];
   resources: ResourceItem[];
   assignments: AssignmentItem[];
+  baselines?: Record<number, BaselineRecord>;
+  activeBaselineSlot?: number; // 0..9 displayed on Gantt chart
   nextTaskId: number;
   nextResourceId: number;
   nextAssignmentId: number;
@@ -121,6 +342,7 @@ export interface AppSettings {
   showInspector: boolean;
   recentFiles: string[];
   ribbon: RibbonConfig;
+  fileSettings: FileSettings;
 }
 
 export interface ThemeTokens {
@@ -244,8 +466,9 @@ export const COMMAND_LABELS: Record<string, string> = {
   level_all: 'Level All',
   clear_leveling: 'Clear Level',
   assign_resource: 'Assign',
-  set_baseline: 'Set Baseline',
+  set_baseline: 'Save Baseline',
   project_info: 'Project Info',
+  file_settings: 'File Settings',
   edit_calendars: 'Change Time',
   recalculate: 'Schedule',
   toggle_critical: 'Critical Path',
@@ -386,8 +609,10 @@ export function createDefaultRibbon(): RibbonConfig {
           {
             groupId: 'proj_props',
             label: 'Properties',
+            dialogLauncher: 'file_settings',
             items: [
               { commandId: 'project_info', size: 'large' },
+              { commandId: 'file_settings', size: 'large' },
               { commandId: 'edit_calendars', size: 'large' },
             ],
           },

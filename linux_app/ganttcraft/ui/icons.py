@@ -56,6 +56,11 @@ def make_icon(kind: str, color: str = "#201F1E", size: int = 24) -> QIcon:
     elif kind in ("add_resource", "view_resources", "assign_resource"):
         p.drawEllipse(QRectF(s * 0.33, s * 0.18, s * 0.34, s * 0.34))
         p.drawArc(QRectF(s * 0.18, s * 0.52, s * 0.64, s * 0.44), 0, 180 * 16)
+    elif kind == "file_settings":
+        for row_y, knob_x in ((0.26, 0.36), (0.50, 0.64), (0.74, 0.44)):
+            y = s * row_y
+            p.drawLine(QPointF(s * 0.16, y), QPointF(s * 0.84, y))
+            p.drawEllipse(QPointF(s * knob_x, y), s * 0.08, s * 0.08)
     else:
         p.drawRoundedRect(QRectF(s * 0.18, s * 0.18, s * 0.64, s * 0.64), 4, 4)
         p.drawLine(QPointF(s * 0.32, s * 0.42), QPointF(s * 0.68, s * 0.42))

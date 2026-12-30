@@ -6,10 +6,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, FileSpreadsheet, FolderTree, GitBranch, Users } from 'lucide-react';
 import { BackstageView } from './components/ganttcraft/BackstageView';
+import { FileSettingsModal } from './components/ganttcraft/FileSettingsModal';
 import { FluentRibbon } from './components/ganttcraft/FluentRibbon';
 import { GanttSplitView } from './components/ganttcraft/GanttSplitView';
 import { OptionsModal } from './components/ganttcraft/OptionsModal';
 import { OtherViews } from './components/ganttcraft/OtherViews';
+import { SaveBaselineModal } from './components/ganttcraft/SaveBaselineModal';
 import { downloadLinuxProjectZip } from './ganttcraft/linuxBundle';
 import {
   createSampleProjectData,
@@ -21,9 +23,12 @@ import {
   scheduleProject,
 } from './ganttcraft/scheduler';
 import {
+  createDefaultFileSettings,
   createDefaultRibbon,
+  getBaselineLabel,
   THEME_TOKENS,
   type AppSettings,
+  type BaselineRecord,
   type LinkType,
   type ProjectData,
   type ResourceItem,
@@ -39,7 +44,35 @@ interface ReversibleCommand {
   revert: (p: ProjectData) => ProjectData;
 }
 
+function ensureFileSettingsInRibbon(ribbon: AppSettings['ribbon']): AppSettings['ribbon'] {
+  return {
+    ...ribbon,
+    tabs: ribbon.tabs.map((tab) => {
+      if (tab.tabId !== 'project') return tab;
+      const alreadyHas = tab.groups.some((g) => g.items.some((it) => it.commandId === 'file_settings'));
+      if (alreadyHas) return tab;
+      return {
+        ...tab,
+        groups: tab.groups.map((grp) =>
+          grp.groupId === 'proj_props'
+            ? {
+                ...grp,
+                dialogLauncher: 'file_settings',
+                items: [
+                  ...grp.items.slice(0, 1),
+                  { commandId: 'file_settings', size: 'large' as const },
+                  ...grp.items.slice(1),
+                ],
+              }
+            : grp
+        ),
+      };
+    }),
+  };
+}
+
 function loadSettings(): AppSettings {
+  const defaultFile = createDefaultFileSettings();
   const fallback: AppSettings = {
     theme: 'colorful',
     zoomPxPerDay: 34,
@@ -47,6 +80,7 @@ function loadSettings(): AppSettings {
     showInspector: true,
     recentFiles: [],
     ribbon: createDefaultRibbon(),
+    fileSettings: defaultFile,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -55,7 +89,25 @@ function loadSettings(): AppSettings {
     return {
       ...fallback,
       ...parsed,
-      ribbon: parsed.ribbon?.tabs?.length ? parsed.ribbon : fallback.ribbon,
+      ribbon: ensureFileSettingsInRibbon(
+        parsed.ribbon?.tabs?.length ? parsed.ribbon : fallback.ribbon
+      ),
+      fileSettings: {
+        ...defaultFile,
+        ...(parsed.fileSettings ?? {}),
+        barColors: {
+          ...defaultFile.barColors,
+          ...(parsed.fileSettings?.barColors ?? {}),
+        },
+        workingTime: {
+          ...defaultFile.workingTime,
+          ...(parsed.fileSettings?.workingTime ?? {}),
+        },
+        taskTable: {
+          ...defaultFile.taskTable,
+          ...(parsed.fileSettings?.taskTable ?? {}),
+        },
+      },
     };
   } catch {
     return fallback;
@@ -81,6 +133,8 @@ export default function App() {
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(6);
   const [backstageSection, setBackstageSection] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [fileSettingsTab, setFileSettingsTab] = useState<'bars' | 'columns' | 'task_table' | 'working_time' | 'gantt' | null>(null);
+  const [baselineModalOpen, setBaselineModalOpen] = useState(false);
   const [keytipsVisible, setKeytipsVisible] = useState(false);
   const [clipboardTask, setClipboardTask] = useState<TaskItem | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -90,7 +144,10 @@ export default function App() {
   const [, bumpHistory] = useState(0);
 
   const tokens = THEME_TOKENS[settings.theme];
-  const scheduled = useMemo(() => scheduleProject(project), [project]);
+  const scheduled = useMemo(
+    () => scheduleProject(project, settings.fileSettings.workingTime.hoursPerDay),
+    [project, settings.fileSettings.workingTime.hoursPerDay]
+  );
 
   useEffect(() => {
     try {
@@ -477,15 +534,7 @@ export default function App() {
         setActiveView('gantt');
         break;
       case 'set_baseline':
-        setProject((prev) => ({
-          ...prev,
-          tasks: prev.tasks.map((t) => ({
-            ...t,
-            baselineStartDay: t.earlyStartDay,
-            baselineFinishDay: t.earlyFinishDay,
-          })),
-        }));
-        notify('Baseline saved for all tasks');
+        setBaselineModalOpen(true);
         break;
       case 'recalculate':
         setProject((prev) => scheduleProject(prev).project);
@@ -505,6 +554,12 @@ export default function App() {
         break;
       case 'open_options':
         setOptionsOpen(true);
+        break;
+      case 'file_settings':
+        setFileSettingsTab('bars');
+        break;
+      case 'edit_calendars':
+        setFileSettingsTab('working_time');
         break;
       case 'project_info':
         setBackstageSection('info');
@@ -569,6 +624,7 @@ export default function App() {
           zoomPxPerDay={settings.zoomPxPerDay}
           showCritical={settings.showCritical}
           showInspector={settings.showInspector}
+          fileSettings={settings.fileSettings}
           tokens={tokens}
           onSelectTask={setSelectedTaskId}
           onEditTask={handleEditTask}
@@ -696,6 +752,108 @@ export default function App() {
             notify('Saved preferences & ribbon layout');
           }}
           onClose={() => setOptionsOpen(false)}
+        />
+      )}
+
+      {fileSettingsTab && (
+        <FileSettingsModal
+          initialTab={fileSettingsTab}
+          fileSettings={settings.fileSettings}
+          project={scheduled.project}
+          zoomPxPerDay={settings.zoomPxPerDay}
+          showCritical={settings.showCritical}
+          tokens={tokens}
+          onApply={({ fileSettings, projectPatch, zoomPxPerDay, showCritical }) => {
+            setSettings((prev) => ({
+              ...prev,
+              fileSettings,
+              zoomPxPerDay,
+              showCritical,
+            }));
+            setProject((prev) =>
+              scheduleProject({ ...prev, ...projectPatch }, fileSettings.workingTime.hoursPerDay).project
+            );
+            setFileSettingsTab(null);
+            notify('Applied File Settings');
+          }}
+          onClose={() => setFileSettingsTab(null)}
+        />
+      )}
+
+      {baselineModalOpen && (
+        <SaveBaselineModal
+          baselines={scheduled.project.baselines ?? {}}
+          activeBaselineSlot={scheduled.project.activeBaselineSlot ?? 0}
+          selectedTaskName={scheduled.project.tasks.find((t) => t.id === selectedTaskId)?.name}
+          taskCount={scheduled.project.tasks.length}
+          tokens={tokens}
+          onSaveBaseline={(slot, scope, showOnGantt) => {
+            const nowIso = new Date().toISOString();
+            setProject((prev) => {
+              const currentMap = prev.baselines ?? {};
+              const existing = currentMap[slot]?.tasks ?? {};
+              const nextTaskSnaps = scope === 'selected' && selectedTaskId !== null ? { ...existing } : {};
+
+              const targets =
+                scope === 'selected' && selectedTaskId !== null
+                  ? scheduled.project.tasks.filter((t) => t.id === selectedTaskId)
+                  : scheduled.project.tasks;
+
+              for (const t of targets) {
+                nextTaskSnaps[t.id] = {
+                  startDay: t.earlyStartDay,
+                  finishDay: t.earlyFinishDay,
+                  durationDays: t.durationDays,
+                };
+              }
+
+              const nextRecord: BaselineRecord = {
+                slot,
+                savedAt: nowIso,
+                tasks: nextTaskSnaps,
+              };
+
+              return {
+                ...prev,
+                baselines: { ...currentMap, [slot]: nextRecord },
+                activeBaselineSlot: showOnGantt ? slot : (prev.activeBaselineSlot ?? 0),
+                tasks:
+                  slot === 0
+                    ? prev.tasks.map((t) => {
+                        const snap = nextTaskSnaps[t.id];
+                        return snap
+                          ? { ...t, baselineStartDay: snap.startDay, baselineFinishDay: snap.finishDay }
+                          : t;
+                      })
+                    : prev.tasks,
+              };
+            });
+            notify(`Saved ${getBaselineLabel(slot)}`);
+          }}
+          onClearBaseline={(slot) => {
+            setProject((prev) => {
+              const nextBaselines = { ...(prev.baselines ?? {}) };
+              delete nextBaselines[slot];
+              return {
+                ...prev,
+                baselines: nextBaselines,
+                tasks:
+                  slot === 0
+                    ? prev.tasks.map((t) => ({
+                        ...t,
+                        baselineStartDay: undefined,
+                        baselineFinishDay: undefined,
+                      }))
+                    : prev.tasks,
+              };
+            });
+            notify(`Cleared ${getBaselineLabel(slot)}`);
+          }}
+          onSelectActiveBaseline={(slot) => {
+            setProject((prev) => ({ ...prev, activeBaselineSlot: slot }));
+            notify(`Showing ${getBaselineLabel(slot)} on Gantt chart`);
+          }}
+          onClose={() => setBaselineModalOpen(false)}
         />
       )}
     </div>

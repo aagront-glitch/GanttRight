@@ -4,12 +4,21 @@ import {
   fmtShortDate,
   type OverallocationSlot,
 } from '../../ganttcraft/scheduler';
-import type {
-  ConstraintType,
-  LinkType,
-  ProjectData,
-  TaskItem,
-  ThemeTokens,
+import {
+  ALL_COLUMNS,
+  createDefaultFileSettings,
+  daysToUnit,
+  durationUnitSuffix,
+  formatDuration,
+  resolveTableFontCss,
+  unitToDays,
+  type ConstraintType,
+  type FileSettings,
+  type LinkType,
+  type ProjectData,
+  type TaskColumnId,
+  type TaskItem,
+  type ThemeTokens,
 } from '../../ganttcraft/types';
 
 interface GanttSplitViewProps {
@@ -19,6 +28,7 @@ interface GanttSplitViewProps {
   zoomPxPerDay: number;
   showCritical: boolean;
   showInspector: boolean;
+  fileSettings: FileSettings;
   tokens: ThemeTokens;
   onSelectTask: (id: number) => void;
   onEditTask: (id: number, patch: Partial<TaskItem>) => void;
@@ -27,7 +37,6 @@ interface GanttSplitViewProps {
   onAssignResource: (taskId: number, resourceId: number, units: number) => void;
 }
 
-const ROW_H = 32;
 const HEADER_H = 44;
 
 export function GanttSplitView({
@@ -36,6 +45,7 @@ export function GanttSplitView({
   zoomPxPerDay,
   showCritical,
   showInspector,
+  fileSettings,
   tokens,
   onSelectTask,
   onEditTask,
@@ -47,28 +57,87 @@ export function GanttSplitView({
   const [dragPoint, setDragPoint] = useState<{ x: number; y: number } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
+  const rowH = Math.max(26, Math.min(44, fileSettings.rowHeight || 32));
+  const barH = Math.max(12, Math.min(rowH - 6, fileSettings.barHeight || 19));
+  const barR = Math.max(0, Math.min(barH / 2, fileSettings.barRadius ?? 7));
+  const wt = fileSettings.workingTime;
+  const durSuffix = durationUnitSuffix(fileSettings.durationUnit);
+
+  // Resolved bar colors (custom overrides fall back cleanly to active theme tokens)
+  const colTaskBar = fileSettings.barColors.taskBar ?? tokens.taskBar;
+  const colCritBar = fileSettings.barColors.criticalBar ?? tokens.critical;
+  const colSummary = fileSettings.barColors.summaryBar ?? tokens.summaryBar;
+  const colMilestone = fileSettings.barColors.milestone ?? colTaskBar;
+  const colMilestoneCrit = fileSettings.barColors.milestone ?? colCritBar;
+  const colProgress = fileSettings.barColors.progressFill;
+  const colArrow = fileSettings.barColors.dependencyArrow ?? tokens.muted;
+  const colArrowCrit = fileSettings.barColors.criticalArrow ?? tokens.critical;
+  const colStatusLine = fileSettings.barColors.statusLine ?? tokens.statusLine;
+  const colBaseline = fileSettings.barColors.baselineBar ?? '#64748B';
+
+  const visibleColumns = useMemo(() => {
+    const ordered = fileSettings.visibleColumns
+      .map((id) => ALL_COLUMNS.find((c) => c.id === id))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c));
+    return ordered.length > 0 ? ordered : ALL_COLUMNS.filter((c) => c.defaultVisible);
+  }, [fileSettings.visibleColumns]);
+
+  const tt = fileSettings.taskTable ?? createDefaultFileSettings().taskTable;
+  const tableFontCss = resolveTableFontCss(tt.fontFamily);
+  const tableFontSize = Math.max(10, Math.min(18, tt.fontSize || 12));
+  const tableTextColor = tt.fontColor || tokens.text;
+  const tableHeaderBg = tt.headerBg || tokens.surfaceAlt;
+  const tableHeaderFg = tt.headerTextColor || tokens.muted;
+  const tableRowBg = tt.rowBg || tokens.surface;
+  const tableAltRowBg = tt.alternateRowBg || tokens.surfaceAlt;
+  const tableSummaryBg = tt.summaryRowBg || tokens.surfaceAlt;
+  const showProjectSummary = Boolean(tt.showProjectSummaryTask);
+  const summaryOffset = showProjectSummary ? 1 : 0;
+
+  const projectSummary = useMemo(() => {
+    if (project.tasks.length === 0) {
+      return { startDay: 0, finishDay: 0, durationDays: 0, percentComplete: 0 };
+    }
+    const startDay = Math.min(...project.tasks.map((t) => t.earlyStartDay));
+    const finishDay = Math.max(...project.tasks.map((t) => t.earlyFinishDay));
+    const leafTasks = project.tasks.filter((t) => !t.summary && !t.milestone);
+    const totalDur = leafTasks.reduce((acc, t) => acc + Math.max(0, t.durationDays), 0);
+    const weightedPct =
+      totalDur > 0
+        ? Math.round(
+            leafTasks.reduce((acc, t) => acc + t.percentComplete * Math.max(0, t.durationDays), 0) / totalDur
+          )
+        : 0;
+    return {
+      startDay,
+      finishDay,
+      durationDays: Math.max(0, Math.round((finishDay - startDay) * 100) / 100),
+      percentComplete: weightedPct,
+    };
+  }, [project.tasks]);
+
   const totalDays = useMemo(() => {
     const maxFinish = Math.max(14, ...project.tasks.map((t) => t.earlyFinishDay));
     return Math.ceil(maxFinish) + 6;
   }, [project.tasks]);
 
   const svgWidth = Math.max(680, totalDays * zoomPxPerDay + 80);
-  const svgHeight = Math.max(360, HEADER_H + project.tasks.length * ROW_H + 36);
+  const svgHeight = Math.max(360, HEADER_H + (project.tasks.length + summaryOffset) * rowH + 36);
 
   const selectedTask = project.tasks.find((t) => t.id === selectedTaskId) ?? null;
 
   const barGeometry = useMemo(() => {
     const map = new Map<number, { x1: number; x2: number; y: number; cy: number }>();
     project.tasks.forEach((task, row) => {
-      const y = HEADER_H + row * ROW_H;
+      const y = HEADER_H + (row + summaryOffset) * rowH;
       const x1 = task.earlyStartDay * zoomPxPerDay + 12;
       const x2 = task.milestone
         ? x1
         : Math.max(x1 + 10, task.earlyFinishDay * zoomPxPerDay + 12);
-      map.set(task.id, { x1, x2, y, cy: y + ROW_H / 2 });
+      map.set(task.id, { x1, x2, y, cy: y + rowH / 2 });
     });
     return map;
-  }, [project.tasks, zoomPxPerDay]);
+  }, [project.tasks, zoomPxPerDay, rowH, summaryOffset]);
 
   const toSvgCoords = (clientX: number, clientY: number) => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -76,115 +145,276 @@ export function GanttSplitView({
     return { x: clientX - rect.left, y: clientY - rect.top };
   };
 
+  const renderCell = (task: TaskItem, colId: TaskColumnId, borderStyle: React.CSSProperties) => {
+    const predsText = task.dependencies
+      .map((d) => `${d.predecessorId}${d.linkType}${d.lagDays ? `${d.lagDays > 0 ? '+' : ''}${d.lagDays}d` : ''}`)
+      .join(', ');
+    const assignedText = project.assignments
+      .filter((a) => a.taskId === task.id)
+      .map((a) => project.resources.find((r) => r.id === a.resourceId)?.initials)
+      .filter(Boolean)
+      .join(', ');
+
+    switch (colId) {
+      case 'id':
+        return (
+          <td key={colId} className="px-2.5 border-b border-r font-mono text-[11px] tabular-nums" style={{ ...borderStyle, color: tokens.muted }}>
+            {task.id}
+          </td>
+        );
+      case 'wbs':
+        return (
+          <td key={colId} className="px-2.5 border-b border-r font-mono text-[11px] tabular-nums" style={{ ...borderStyle, color: tokens.muted }}>
+            {task.wbs}
+          </td>
+        );
+      case 'name':
+        return (
+          <td key={colId} className="px-2 border-b border-r" style={borderStyle}>
+            <input
+              value={task.name}
+              onChange={(e) => onEditTask(task.id, { name: e.target.value })}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                paddingLeft: task.outlineLevel * 14,
+                fontFamily: tableFontCss,
+                fontSize: tableFontSize,
+                fontWeight: task.summary || task.bold ? 700 : 400,
+                fontStyle: task.italic ? 'italic' : 'normal',
+                color: showCritical && task.critical && !task.summary ? colCritBar : tableTextColor,
+              }}
+              className="w-full bg-transparent focus:outline-none focus:ring-1 rounded px-1"
+            />
+          </td>
+        );
+      case 'duration': {
+        const displayVal = task.milestone
+          ? 0
+          : daysToUnit(task.durationDays, fileSettings.durationUnit, wt);
+        return (
+          <td key={colId} className="px-1.5 border-b border-r text-right" style={borderStyle}>
+            {task.summary ? (
+              <span className="font-mono text-[11px] tabular-nums" style={{ color: tokens.muted }}>
+                {formatDuration(task.durationDays, fileSettings.durationUnit, wt)}
+              </span>
+            ) : (
+              <div className="inline-flex items-center justify-end gap-0.5 w-full">
+                <input
+                  type="number"
+                  step={fileSettings.durationUnit === 'weeks' ? 0.2 : fileSettings.durationUnit === 'days' ? 0.5 : 1}
+                  min={0}
+                  value={displayVal}
+                  onChange={(e) => {
+                    const num = Math.max(0, Number(e.target.value) || 0);
+                    const days = Math.round(unitToDays(num, fileSettings.durationUnit, wt) * 100) / 100;
+                    onEditTask(task.id, { durationDays: days, milestone: days === 0 });
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-12 text-right bg-transparent font-mono text-[11px] tabular-nums focus:outline-none"
+                />
+                <span className="font-mono text-[10px]" style={{ color: tokens.muted }}>
+                  {durSuffix}
+                </span>
+              </div>
+            )}
+          </td>
+        );
+      }
+      case 'percent':
+        return (
+          <td key={colId} className="px-1.5 border-b border-r text-right" style={borderStyle}>
+            {task.summary ? (
+              <span className="font-mono text-[11px] tabular-nums" style={{ color: tokens.muted }}>
+                {task.percentComplete}%
+              </span>
+            ) : (
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={task.percentComplete}
+                onChange={(e) =>
+                  onEditTask(task.id, {
+                    percentComplete: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                  })
+                }
+                onClick={(e) => e.stopPropagation()}
+                className="w-full text-right bg-transparent font-mono text-[11px] tabular-nums focus:outline-none"
+              />
+            )}
+          </td>
+        );
+      case 'predecessors':
+        return (
+          <td
+            key={colId}
+            className="px-2 border-b border-r font-mono text-[10.5px] truncate max-w-[100px]"
+            style={{ ...borderStyle, color: tokens.muted }}
+            title={predsText}
+          >
+            {predsText || '—'}
+          </td>
+        );
+      case 'start':
+        return (
+          <td key={colId} className="px-2 border-b border-r font-mono text-[10.5px] whitespace-nowrap" style={{ ...borderStyle, color: tokens.muted }}>
+            {fmtShortDate(project.startDate, task.earlyStartDay, project.holidays, wt.workingWeekdays)}
+          </td>
+        );
+      case 'finish':
+        return (
+          <td key={colId} className="px-2 border-b border-r font-mono text-[10.5px] whitespace-nowrap" style={{ ...borderStyle, color: tokens.muted }}>
+            {fmtShortDate(project.startDate, task.earlyFinishDay, project.holidays, wt.workingWeekdays)}
+          </td>
+        );
+      case 'slack':
+        return (
+          <td
+            key={colId}
+            className="px-2 border-b border-r text-right font-mono text-[10.5px] tabular-nums whitespace-nowrap"
+            style={{ ...borderStyle, color: task.critical ? colCritBar : tokens.muted }}
+          >
+            {formatDuration(task.totalSlackDays, fileSettings.durationUnit, wt)}
+          </td>
+        );
+      case 'priority':
+        return (
+          <td key={colId} className="px-2 border-b border-r text-right font-mono text-[10.5px] tabular-nums" style={{ ...borderStyle, color: tokens.muted }}>
+            {task.priority}
+          </td>
+        );
+      case 'resources':
+        return (
+          <td key={colId} className="px-2 border-b border-r text-[10.5px] truncate max-w-[100px]" style={{ ...borderStyle, color: tokens.muted }}>
+            {assignedText || '—'}
+          </td>
+        );
+      case 'constraint':
+        return (
+          <td key={colId} className="px-2 border-b border-r font-mono text-[10.5px]" style={{ ...borderStyle, color: tokens.muted }}>
+            {task.constraintType}
+          </td>
+        );
+    }
+  };
+
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden" style={{ background: tokens.windowBg }}>
       {/* Left Editable Task Table */}
       <div
-        className="w-[46%] min-w-[360px] max-w-[600px] border-r overflow-auto shrink-0"
-        style={{ background: tokens.surface, borderColor: tokens.border }}
+        className="w-[46%] min-w-[360px] max-w-[680px] border-r overflow-auto shrink-0"
+        style={{ background: tableRowBg, borderColor: tokens.border }}
       >
-        <table className="w-full border-collapse text-xs">
+        <table
+          className="w-full border-collapse"
+          style={{ fontFamily: tableFontCss, fontSize: tableFontSize, color: tableTextColor }}
+        >
           <thead className="sticky top-0 z-10">
-            <tr style={{ background: tokens.surfaceAlt, color: tokens.muted, height: HEADER_H }}>
-              <th className="text-left font-semibold px-2.5 border-b border-r w-10" style={{ borderColor: tokens.border }}>ID</th>
-              <th className="text-left font-semibold px-2.5 border-b border-r w-14" style={{ borderColor: tokens.border }}>WBS</th>
-              <th className="text-left font-semibold px-2.5 border-b border-r" style={{ borderColor: tokens.border }}>Task Name</th>
-              <th className="text-right font-semibold px-2 border-b border-r w-16" style={{ borderColor: tokens.border }}>Dur (d)</th>
-              <th className="text-right font-semibold px-2 border-b border-r w-14" style={{ borderColor: tokens.border }}>%</th>
-              <th className="text-left font-semibold px-2 border-b w-24" style={{ borderColor: tokens.border }}>Pred</th>
+            <tr style={{ background: tableHeaderBg, color: tableHeaderFg, height: HEADER_H }}>
+              {visibleColumns.map((col) => (
+                <th
+                  key={col.id}
+                  className={`font-semibold px-2.5 border-b border-r whitespace-nowrap ${
+                    col.align === 'right' ? 'text-right' : 'text-left'
+                  }`}
+                  style={{
+                    borderColor: tokens.border,
+                    minWidth: col.width,
+                  }}
+                >
+                  {col.id === 'duration' ? `Dur (${durSuffix})` : col.label}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
+            {showProjectSummary && (
+              <tr
+                key="project-summary-row"
+                style={{
+                  height: rowH,
+                  background: tableSummaryBg,
+                  color: tableTextColor,
+                  fontWeight: 700,
+                }}
+              >
+                {visibleColumns.map((col) => {
+                  const baseStyle = { borderColor: tokens.border };
+                  if (col.id === 'id' || col.id === 'wbs') {
+                    return (
+                      <td key={col.id} className="px-2.5 border-b border-r font-mono tabular-nums" style={{ ...baseStyle, color: tokens.muted }}>
+                        0
+                      </td>
+                    );
+                  }
+                  if (col.id === 'name') {
+                    return (
+                      <td key={col.id} className="px-3 border-b border-r truncate" style={baseStyle}>
+                        {project.title}
+                      </td>
+                    );
+                  }
+                  if (col.id === 'duration') {
+                    return (
+                      <td key={col.id} className="px-2 border-b border-r text-right font-mono tabular-nums whitespace-nowrap" style={baseStyle}>
+                        {formatDuration(projectSummary.durationDays, fileSettings.durationUnit, wt)}
+                      </td>
+                    );
+                  }
+                  if (col.id === 'percent') {
+                    return (
+                      <td key={col.id} className="px-2 border-b border-r text-right font-mono tabular-nums" style={baseStyle}>
+                        {projectSummary.percentComplete}%
+                      </td>
+                    );
+                  }
+                  if (col.id === 'start') {
+                    return (
+                      <td key={col.id} className="px-2 border-b border-r font-mono whitespace-nowrap" style={{ ...baseStyle, color: tokens.muted }}>
+                        {fmtShortDate(project.startDate, projectSummary.startDay, project.holidays, wt.workingWeekdays)}
+                      </td>
+                    );
+                  }
+                  if (col.id === 'finish') {
+                    return (
+                      <td key={col.id} className="px-2 border-b border-r font-mono whitespace-nowrap" style={{ ...baseStyle, color: tokens.muted }}>
+                        {fmtShortDate(project.startDate, projectSummary.finishDay, project.holidays, wt.workingWeekdays)}
+                      </td>
+                    );
+                  }
+                  return (
+                    <td key={col.id} className="px-2 border-b border-r" style={{ ...baseStyle, color: tokens.muted }}>
+                      —
+                    </td>
+                  );
+                })}
+              </tr>
+            )}
             {project.tasks.map((task, idx) => {
               const selected = task.id === selectedTaskId;
-              const predsText = task.dependencies
-                .map((d) => `${d.predecessorId}${d.linkType}${d.lagDays ? `${d.lagDays > 0 ? '+' : ''}${d.lagDays}d` : ''}`)
-                .join(', ');
+              const rowBgColor = selected
+                ? tokens.hover
+                : task.highlight
+                ? 'rgba(250, 204, 21, 0.22)'
+                : task.summary && tt.summaryRowBg
+                ? tt.summaryRowBg
+                : fileSettings.showAlternatingRows && idx % 2 === 1
+                ? tableAltRowBg
+                : tableRowBg;
               return (
                 <tr
                   key={task.id}
                   onClick={() => onSelectTask(task.id)}
                   style={{
-                    height: ROW_H,
-                    background: selected
-                      ? tokens.hover
-                      : task.highlight
-                      ? 'rgba(250, 204, 21, 0.22)'
-                      : idx % 2 === 1
-                      ? tokens.surfaceAlt
-                      : tokens.surface,
-                    color: tokens.text,
+                    height: rowH,
+                    background: rowBgColor,
+                    color: tableTextColor,
                   }}
                   className="cursor-pointer"
                 >
-                  <td className="px-2.5 border-b border-r font-mono text-[11px] tabular-nums" style={{ borderColor: tokens.border, color: tokens.muted }}>
-                    {task.id}
-                  </td>
-                  <td className="px-2.5 border-b border-r font-mono text-[11px] tabular-nums" style={{ borderColor: tokens.border, color: tokens.muted }}>
-                    {task.wbs}
-                  </td>
-                  <td className="px-2 border-b border-r" style={{ borderColor: tokens.border }}>
-                    <input
-                      value={task.name}
-                      onChange={(e) => onEditTask(task.id, { name: e.target.value })}
-                      onClick={(e) => e.stopPropagation()}
-                      style={{
-                        paddingLeft: task.outlineLevel * 14,
-                        fontWeight: task.summary || task.bold ? 700 : 400,
-                        fontStyle: task.italic ? 'italic' : 'normal',
-                        color: showCritical && task.critical && !task.summary ? tokens.critical : tokens.text,
-                      }}
-                      className="w-full bg-transparent text-xs focus:outline-none focus:ring-1 rounded px-1"
-                    />
-                  </td>
-                  <td className="px-1.5 border-b border-r text-right" style={{ borderColor: tokens.border }}>
-                    {task.summary ? (
-                      <span className="font-mono text-[11px] tabular-nums" style={{ color: tokens.muted }}>
-                        {task.durationDays}
-                      </span>
-                    ) : (
-                      <input
-                        type="number"
-                        min={0}
-                        max={365}
-                        value={task.milestone ? 0 : task.durationDays}
-                        onChange={(e) => {
-                          const val = Math.max(0, Number(e.target.value) || 0);
-                          onEditTask(task.id, { durationDays: val, milestone: val === 0 });
-                        }}
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full text-right bg-transparent font-mono text-[11px] tabular-nums focus:outline-none"
-                      />
-                    )}
-                  </td>
-                  <td className="px-1.5 border-b border-r text-right" style={{ borderColor: tokens.border }}>
-                    {task.summary ? (
-                      <span className="font-mono text-[11px] tabular-nums" style={{ color: tokens.muted }}>
-                        {task.percentComplete}%
-                      </span>
-                    ) : (
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={task.percentComplete}
-                        onChange={(e) =>
-                          onEditTask(task.id, {
-                            percentComplete: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                          })
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full text-right bg-transparent font-mono text-[11px] tabular-nums focus:outline-none"
-                      />
-                    )}
-                  </td>
-                  <td
-                    className="px-2 border-b font-mono text-[10.5px] truncate max-w-[100px]"
-                    style={{ borderColor: tokens.border, color: tokens.muted }}
-                    title={predsText}
-                  >
-                    {predsText || '—'}
-                  </td>
+                  {visibleColumns.map((col) =>
+                    renderCell(task, col.id, { borderColor: tokens.border })
+                  )}
                 </tr>
               );
             })}
@@ -212,11 +442,29 @@ export function GanttSplitView({
         >
           <defs>
             <marker id="gc-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-              <path d="M0,0 L6,3 L0,6 Z" fill={tokens.muted} />
+              <path d="M0,0 L6,3 L0,6 Z" fill={colArrow} />
             </marker>
             <marker id="gc-arrow-crit" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-              <path d="M0,0 L6,3 L0,6 Z" fill={tokens.critical} />
+              <path d="M0,0 L6,3 L0,6 Z" fill={colArrowCrit} />
             </marker>
+            <filter id="gc-bar-shadow" x="-8%" y="-20%" width="116%" height="165%">
+              <feDropShadow dx="0" dy="1.4" stdDeviation="1.3" floodColor="#000000" floodOpacity="0.24" />
+            </filter>
+            <linearGradient id="gc-bar-normal-3d" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.32" />
+              <stop offset="32%" stopColor="#FFFFFF" stopOpacity="0.12" />
+              <stop offset="55%" stopColor="#000000" stopOpacity="0.02" />
+              <stop offset="100%" stopColor="#000000" stopOpacity="0.32" />
+            </linearGradient>
+            <linearGradient id="gc-bar-gloss" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.48" />
+              <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.0" />
+            </linearGradient>
+            <linearGradient id="gc-bar-progress-3d" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#000000" stopOpacity="0.28" />
+              <stop offset="50%" stopColor="#000000" stopOpacity="0.46" />
+              <stop offset="100%" stopColor="#000000" stopOpacity="0.62" />
+            </linearGradient>
           </defs>
 
           {/* Header Band */}
@@ -226,22 +474,47 @@ export function GanttSplitView({
           {/* Vertical Day Grid & Timescale */}
           {Array.from({ length: totalDays }).map((_, dayIdx) => {
             const x = dayIdx * zoomPxPerDay + 12;
-            const d = addWorkingDaysToDate(project.startDate, dayIdx, project.holidays);
-            const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-            const isWeekStart = dayIdx % 5 === 0;
+            const d = addWorkingDaysToDate(project.startDate, dayIdx, project.holidays, wt.workingWeekdays);
+            const daysPerWeek = Math.max(1, wt.daysPerWeek || 5);
+            const isWeekStart = dayIdx % daysPerWeek === 0;
+            const topLabel =
+              fileSettings.timescaleMode === 'week_index'
+                ? `W${Math.floor(dayIdx / daysPerWeek) + 1}`
+                : fileSettings.timescaleMode === 'month_week'
+                ? d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+                : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+            const bottomLabel =
+              fileSettings.timescaleMode === 'month_week'
+                ? d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' })
+                : `D${dayIdx + 1}`;
+            const isShadedDay =
+              fileSettings.showNonWorkingShading && (dayIdx + 1) % daysPerWeek === 0;
+
             return (
               <g key={dayIdx}>
-                <line
-                  x1={x}
-                  y1={HEADER_H}
-                  x2={x}
-                  y2={svgHeight}
-                  stroke={tokens.border}
-                  strokeOpacity={isWeekStart ? 0.9 : 0.4}
-                />
+                {isShadedDay && (
+                  <rect
+                    x={x}
+                    y={HEADER_H}
+                    width={zoomPxPerDay}
+                    height={svgHeight}
+                    fill={tokens.weekendBg}
+                    fillOpacity={0.55}
+                  />
+                )}
+                {fileSettings.showVerticalGrid && (
+                  <line
+                    x1={x}
+                    y1={HEADER_H}
+                    x2={x}
+                    y2={svgHeight}
+                    stroke={tokens.border}
+                    strokeOpacity={isWeekStart ? 0.9 : 0.4}
+                  />
+                )}
                 {isWeekStart && (
                   <text x={x + 4} y={16} fontSize={10.5} fontWeight={600} fill={tokens.text}>
-                    {label}
+                    {topLabel}
                   </text>
                 )}
                 {zoomPxPerDay >= 22 && (
@@ -252,7 +525,7 @@ export function GanttSplitView({
                     fontSize={10}
                     fill={tokens.muted}
                   >
-                    D{dayIdx + 1}
+                    {bottomLabel}
                   </text>
                 )}
               </g>
@@ -260,8 +533,36 @@ export function GanttSplitView({
           })}
 
           {/* Horizontal Row Stripes */}
+          {showProjectSummary && (
+            <g key="row-project-summary">
+              <rect
+                x={0}
+                y={HEADER_H}
+                width={svgWidth}
+                height={rowH}
+                fill={tableSummaryBg}
+                fillOpacity={0.75}
+              />
+              {fileSettings.showHorizontalGrid && (
+                <line x1={0} y1={HEADER_H + rowH} x2={svgWidth} y2={HEADER_H + rowH} stroke={tokens.border} strokeOpacity={0.7} />
+              )}
+              {(() => {
+                const px1 = projectSummary.startDay * zoomPxPerDay + 12;
+                const px2 = Math.max(px1 + 10, projectSummary.finishDay * zoomPxPerDay + 12);
+                const pcy = HEADER_H + rowH / 2;
+                const pw = px2 - px1;
+                return (
+                  <g>
+                    <rect x={px1} y={pcy - 6} width={pw} height={6} fill={colSummary} rx={1} />
+                    <polygon points={`${px1},${pcy} ${px1 + 5.5},${pcy} ${px1},${pcy + 6.5}`} fill={colSummary} />
+                    <polygon points={`${px1 + pw},${pcy} ${px1 + pw - 5.5},${pcy} ${px1 + pw},${pcy + 6.5}`} fill={colSummary} />
+                  </g>
+                );
+              })()}
+            </g>
+          )}
           {project.tasks.map((task, idx) => {
-            const y = HEADER_H + idx * ROW_H;
+            const y = HEADER_H + (idx + summaryOffset) * rowH;
             const selected = task.id === selectedTaskId;
             return (
               <g key={`row-${task.id}`}>
@@ -269,57 +570,72 @@ export function GanttSplitView({
                   x={0}
                   y={y}
                   width={svgWidth}
-                  height={ROW_H}
-                  fill={selected ? tokens.hover : idx % 2 === 1 ? tokens.surfaceAlt : 'transparent'}
-                  fillOpacity={selected ? 0.95 : 0.45}
+                  height={rowH}
+                  fill={
+                    selected
+                      ? tokens.hover
+                      : task.summary && tt.summaryRowBg
+                      ? tt.summaryRowBg
+                      : fileSettings.showAlternatingRows && idx % 2 === 1
+                      ? tableAltRowBg
+                      : tt.rowBg
+                      ? tt.rowBg
+                      : 'transparent'
+                  }
+                  fillOpacity={selected ? 0.95 : tt.rowBg || tt.alternateRowBg ? 0.55 : 0.45}
                   onClick={() => onSelectTask(task.id)}
                 />
-                <line x1={0} y1={y + ROW_H} x2={svgWidth} y2={y + ROW_H} stroke={tokens.border} strokeOpacity={0.5} />
+                {fileSettings.showHorizontalGrid && (
+                  <line x1={0} y1={y + rowH} x2={svgWidth} y2={y + rowH} stroke={tokens.border} strokeOpacity={0.5} />
+                )}
               </g>
             );
           })}
 
           {/* Status Date Line */}
-          <line
-            x1={project.statusDateDay * zoomPxPerDay + 12}
-            y1={HEADER_H}
-            x2={project.statusDateDay * zoomPxPerDay + 12}
-            y2={svgHeight}
-            stroke={tokens.statusLine}
-            strokeWidth={1.5}
-            strokeDasharray="4 3"
-          />
+          {fileSettings.showStatusLine && (
+            <line
+              x1={project.statusDateDay * zoomPxPerDay + 12}
+              y1={HEADER_H}
+              x2={project.statusDateDay * zoomPxPerDay + 12}
+              y2={svgHeight}
+              stroke={colStatusLine}
+              strokeWidth={1.6}
+              strokeDasharray="4 3"
+            />
+          )}
 
           {/* Dependency Connectors */}
-          {project.tasks.map((task) => {
-            const dst = barGeometry.get(task.id);
-            if (!dst) return null;
-            return task.dependencies.map((dep) => {
-              const src = barGeometry.get(dep.predecessorId);
-              if (!src) return null;
-              const crit = showCritical && task.critical;
-              const sx = dep.linkType === 'SS' || dep.linkType === 'SF' ? src.x1 : src.x2;
-              const tx = dep.linkType === 'FF' || dep.linkType === 'SF' ? dst.x2 : dst.x1;
-              const midX = dep.linkType === 'FS' ? Math.max(sx + 10, tx - 10) : sx + 12;
-              const dPath = `M${sx},${src.cy} L${midX},${src.cy} L${midX},${dst.cy} L${tx},${dst.cy}`;
-              return (
-                <path
-                  key={`${dep.predecessorId}-${task.id}`}
-                  d={dPath}
-                  fill="none"
-                  stroke={crit ? tokens.critical : tokens.muted}
-                  strokeWidth={crit ? 1.4 : 1.1}
-                  markerEnd={crit ? 'url(#gc-arrow-crit)' : 'url(#gc-arrow)'}
-                />
-              );
-            });
-          })}
+          {fileSettings.showArrows &&
+            project.tasks.map((task) => {
+              const dst = barGeometry.get(task.id);
+              if (!dst) return null;
+              return task.dependencies.map((dep) => {
+                const src = barGeometry.get(dep.predecessorId);
+                if (!src) return null;
+                const crit = showCritical && task.critical;
+                const sx = dep.linkType === 'SS' || dep.linkType === 'SF' ? src.x1 : src.x2;
+                const tx = dep.linkType === 'FF' || dep.linkType === 'SF' ? dst.x2 : dst.x1;
+                const midX = dep.linkType === 'FS' ? Math.max(sx + 10, tx - 10) : sx + 12;
+                const dPath = `M${sx},${src.cy} L${midX},${src.cy} L${midX},${dst.cy} L${tx},${dst.cy}`;
+                return (
+                  <path
+                    key={`${dep.predecessorId}-${task.id}`}
+                    d={dPath}
+                    fill="none"
+                    stroke={crit ? colArrowCrit : colArrow}
+                    strokeWidth={crit ? 1.45 : 1.1}
+                    markerEnd={crit ? 'url(#gc-arrow-crit)' : 'url(#gc-arrow)'}
+                  />
+                );
+              });
+            })}
 
-          {/* Task Bars, Summary Brackets, and Milestones */}
+          {/* Task Bars, Summary Brackets, Baselines, and Milestones */}
           {project.tasks.map((task) => {
             const geo = barGeometry.get(task.id);
             if (!geo) return null;
-            const color = showCritical && task.critical ? tokens.critical : tokens.taskBar;
+            const color = showCritical && task.critical ? colCritBar : colTaskBar;
 
             const handleBarMouseUp = (e: React.MouseEvent) => {
               if (dragPredId !== null && dragPredId !== task.id) {
@@ -346,11 +662,13 @@ export function GanttSplitView({
                 >
                   <polygon
                     points={`${geo.x1},${geo.cy - r} ${geo.x1 + r},${geo.cy} ${geo.x1},${geo.cy + r} ${geo.x1 - r},${geo.cy}`}
-                    fill={color}
+                    fill={showCritical && task.critical ? colMilestoneCrit : colMilestone}
                   />
-                  <text x={geo.x1 + 12} y={geo.cy + 4} fontSize={10.5} fill={tokens.muted}>
-                    {fmtShortDate(project.startDate, task.earlyStartDay, project.holidays)}
-                  </text>
+                  {fileSettings.barLabelMode !== 'none' && (
+                    <text x={geo.x1 + 12} y={geo.cy + 4} fontSize={10.5} fill={tokens.muted}>
+                      {fmtShortDate(project.startDate, task.earlyStartDay, project.holidays, wt.workingWeekdays)}
+                    </text>
+                  )}
                 </g>
               );
             }
@@ -359,19 +677,55 @@ export function GanttSplitView({
               const w = Math.max(8, geo.x2 - geo.x1);
               return (
                 <g key={task.id} onClick={() => onSelectTask(task.id)} className="cursor-pointer">
-                  <rect x={geo.x1} y={geo.y + 10} width={w} height={6} fill={tokens.summaryBar} rx={1} />
-                  <polygon points={`${geo.x1},${geo.y + 16} ${geo.x1 + 5},${geo.y + 16} ${geo.x1},${geo.y + 22}`} fill={tokens.summaryBar} />
-                  <polygon points={`${geo.x1 + w},${geo.y + 16} ${geo.x1 + w - 5},${geo.y + 16} ${geo.x1 + w},${geo.y + 22}`} fill={tokens.summaryBar} />
+                  <rect x={geo.x1} y={geo.cy - 6} width={w} height={6} fill={colSummary} rx={1} />
+                  <polygon points={`${geo.x1},${geo.cy} ${geo.x1 + 5},${geo.cy} ${geo.x1},${geo.cy + 6}`} fill={colSummary} />
+                  <polygon points={`${geo.x1 + w},${geo.cy} ${geo.x1 + w - 5},${geo.cy} ${geo.x1 + w},${geo.cy + 6}`} fill={colSummary} />
                 </g>
               );
             }
 
-            const w = Math.max(12, geo.x2 - geo.x1);
+            const w = Math.max(14, geo.x2 - geo.x1);
+            const barY = geo.cy - barH / 2;
+            const innerR = Math.max(2, barR - 2);
             const assignedNames = project.assignments
               .filter((a) => a.taskId === task.id)
               .map((a) => project.resources.find((r) => r.id === a.resourceId)?.initials)
               .filter(Boolean)
               .join(', ');
+            const progW =
+              fileSettings.showProgressOverlay && task.percentComplete > 0
+                ? Math.max(6, ((w - 4) * Math.min(100, task.percentComplete)) / 100)
+                : 0;
+
+            const rightLabel =
+              fileSettings.barLabelMode === 'none'
+                ? ''
+                : fileSettings.barLabelMode === 'name'
+                ? task.name
+                : fileSettings.barLabelMode === 'duration'
+                ? formatDuration(task.durationDays, fileSettings.durationUnit, wt)
+                : fileSettings.barLabelMode === 'percent'
+                ? `${task.percentComplete}%`
+                : assignedNames || task.name;
+
+            const activeSlot = project.activeBaselineSlot ?? 0;
+            const slotSnap = project.baselines?.[activeSlot]?.tasks?.[task.id];
+            const bStart = slotSnap
+              ? slotSnap.startDay
+              : activeSlot === 0
+              ? task.baselineStartDay
+              : undefined;
+            const bFinish = slotSnap
+              ? slotSnap.finishDay
+              : activeSlot === 0
+              ? task.baselineFinishDay
+              : undefined;
+            const hasBaseline =
+              fileSettings.showBaselineBars &&
+              bStart !== undefined &&
+              bFinish !== undefined;
+            const bx1 = hasBaseline ? bStart! * zoomPxPerDay + 12 : 0;
+            const bx2 = hasBaseline ? Math.max(bx1 + 6, bFinish! * zoomPxPerDay + 12) : 0;
 
             return (
               <g
@@ -385,20 +739,91 @@ export function GanttSplitView({
                 onMouseUp={handleBarMouseUp}
                 className="cursor-pointer"
               >
-                <rect x={geo.x1} y={geo.y + 7} width={w} height={18} rx={3} fill={color} />
-                {task.percentComplete > 0 && (
+                {hasBaseline && (
                   <rect
-                    x={geo.x1}
-                    y={geo.y + 14}
-                    width={(w * Math.min(100, task.percentComplete)) / 100}
-                    height={4}
-                    rx={2}
-                    fill="rgba(0,0,0,0.38)"
+                    x={bx1}
+                    y={barY + barH - 2}
+                    width={bx2 - bx1}
+                    height={3.5}
+                    rx={1.5}
+                    fill={colBaseline}
+                    fillOpacity={0.7}
+                    pointerEvents="none"
                   />
                 )}
-                <text x={geo.x1 + w + 6} y={geo.cy + 4} fontSize={10.5} fill={tokens.muted}>
-                  {assignedNames || task.name}
-                </text>
+
+                <g filter={fileSettings.bar3D ? 'url(#gc-bar-shadow)' : undefined}>
+                  <rect
+                    x={geo.x1}
+                    y={barY}
+                    width={w}
+                    height={barH}
+                    rx={barR}
+                    ry={barR}
+                    fill={color}
+                  />
+                  {fileSettings.bar3D && (
+                    <rect
+                      x={geo.x1}
+                      y={barY}
+                      width={w}
+                      height={barH}
+                      rx={barR}
+                      ry={barR}
+                      fill="url(#gc-bar-normal-3d)"
+                      stroke="rgba(0,0,0,0.28)"
+                      strokeWidth={0.85}
+                    />
+                  )}
+                </g>
+
+                {fileSettings.bar3D && w > 16 && (
+                  <rect
+                    x={geo.x1 + 2}
+                    y={barY + 1.4}
+                    width={w - 4}
+                    height={Math.max(4, barH * 0.33)}
+                    rx={innerR}
+                    ry={innerR}
+                    fill="url(#gc-bar-gloss)"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {fileSettings.bar3D && (
+                  <rect
+                    x={geo.x1 + 0.8}
+                    y={barY + 0.8}
+                    width={Math.max(1, w - 1.6)}
+                    height={Math.max(1, barH - 1.6)}
+                    rx={Math.max(1.5, barR - 0.8)}
+                    ry={Math.max(1.5, barR - 0.8)}
+                    fill="none"
+                    stroke="rgba(255,255,255,0.24)"
+                    strokeWidth={0.65}
+                    pointerEvents="none"
+                  />
+                )}
+
+                {progW > 0 && (
+                  <rect
+                    x={geo.x1 + 2}
+                    y={barY + barH - Math.min(7.5, barH * 0.4)}
+                    width={progW}
+                    height={Math.min(4.8, barH * 0.28)}
+                    rx={2.4}
+                    ry={2.4}
+                    fill={colProgress ?? 'url(#gc-bar-progress-3d)'}
+                    fillOpacity={colProgress ? 0.88 : 1}
+                    pointerEvents="none"
+                  />
+                )}
+
+                {rightLabel && (
+                  <text x={geo.x1 + w + 7} y={geo.cy + 4} fontSize={10.5} fill={tokens.muted}>
+                    {rightLabel}
+                  </text>
+                )}
               </g>
             );
           })}
@@ -445,18 +870,21 @@ export function GanttSplitView({
 
             <div className="grid grid-cols-2 gap-2">
               <label className="block space-y-1">
-                <span style={{ color: tokens.muted }}>Duration (d)</span>
+                <span style={{ color: tokens.muted }}>Duration ({durSuffix})</span>
                 <input
                   type="number"
                   min={0}
+                  step={fileSettings.durationUnit === 'weeks' ? 0.2 : fileSettings.durationUnit === 'days' ? 0.5 : 1}
                   disabled={selectedTask.summary}
-                  value={selectedTask.durationDays}
-                  onChange={(e) =>
+                  value={daysToUnit(selectedTask.durationDays, fileSettings.durationUnit, wt)}
+                  onChange={(e) => {
+                    const num = Math.max(0, Number(e.target.value) || 0);
+                    const days = Math.round(unitToDays(num, fileSettings.durationUnit, wt) * 100) / 100;
                     onEditTask(selectedTask.id, {
-                      durationDays: Math.max(0, Number(e.target.value) || 0),
-                      milestone: Number(e.target.value) === 0,
-                    })
-                  }
+                      durationDays: days,
+                      milestone: days === 0,
+                    });
+                  }}
                   className="w-full px-2 py-1.5 border rounded font-mono tabular-nums"
                   style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
                 />
@@ -501,16 +929,16 @@ export function GanttSplitView({
               <div className="font-semibold">Schedule Dates</div>
               <div className="flex justify-between font-mono text-[11px] tabular-nums">
                 <span style={{ color: tokens.muted }}>Start:</span>
-                <span>{fmtShortDate(project.startDate, selectedTask.earlyStartDay, project.holidays)}</span>
+                <span>{fmtShortDate(project.startDate, selectedTask.earlyStartDay, project.holidays, wt.workingWeekdays)}</span>
               </div>
               <div className="flex justify-between font-mono text-[11px] tabular-nums">
                 <span style={{ color: tokens.muted }}>Finish:</span>
-                <span>{fmtShortDate(project.startDate, selectedTask.earlyFinishDay, project.holidays)}</span>
+                <span>{fmtShortDate(project.startDate, selectedTask.earlyFinishDay, project.holidays, wt.workingWeekdays)}</span>
               </div>
               <div className="flex justify-between font-mono text-[11px] tabular-nums">
                 <span style={{ color: tokens.muted }}>Total Slack:</span>
-                <span style={{ color: selectedTask.critical ? tokens.critical : tokens.text }}>
-                  {selectedTask.totalSlackDays}d
+                <span style={{ color: selectedTask.critical ? colCritBar : tokens.text }}>
+                  {formatDuration(selectedTask.totalSlackDays, fileSettings.durationUnit, wt)}
                 </span>
               </div>
             </div>

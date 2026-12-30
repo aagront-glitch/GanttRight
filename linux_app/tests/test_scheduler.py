@@ -139,6 +139,36 @@ class TestScheduler(unittest.TestCase):
         stack.redo(p)
         self.assertEqual(p.tasks[0].name, "Renamed")
 
+    def test_multiple_baselines_and_timestamps(self) -> None:
+        p = self._make_project()
+        t1 = Task(id=1, name="Alpha", duration_minutes=480)
+        t2 = Task(id=2, name="Beta", duration_minutes=960)
+        p.tasks = [t1, t2]
+        Scheduler(p).schedule()
+
+        ts_main = datetime(2026, 1, 5, 10, 30)
+        rec0 = p.save_baseline(0, saved_at=ts_main)
+        self.assertEqual(rec0.saved_at, ts_main)
+        self.assertEqual(t1.baseline_start, t1.early_start)
+        self.assertEqual(p.active_baseline_slot, 0)
+
+        # Save into slot 9 (Baseline 9) for only task 2
+        ts_9 = datetime(2026, 1, 6, 14, 15)
+        rec9 = p.save_baseline(9, task_ids=[2], set_active=True, saved_at=ts_9)
+        self.assertEqual(rec9.saved_at, ts_9)
+        self.assertEqual(list(rec9.tasks.keys()), [2])
+        self.assertEqual(p.active_baseline_slot, 9)
+
+        # Reject out-of-range slot
+        with self.assertRaises(ValueError):
+            p.save_baseline(10)
+
+        # Clearing Main Baseline clears legacy task fields but preserves slot 9
+        p.clear_baseline(0)
+        self.assertNotIn(0, p.baselines)
+        self.assertIsNone(t1.baseline_start)
+        self.assertIn(9, p.baselines)
+
 
 if __name__ == "__main__":
     unittest.main()

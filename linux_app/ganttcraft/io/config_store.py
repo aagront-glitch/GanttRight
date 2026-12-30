@@ -6,7 +6,107 @@ import json
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
+
+ALL_COLUMNS: List[tuple[str, str, bool]] = [
+    ("id", "ID", False),
+    ("wbs", "WBS", True),
+    ("name", "Task Name", True),
+    ("duration", "Duration", True),
+    ("percent", "% Complete", True),
+    ("predecessors", "Predecessors", True),
+    ("start", "Start", False),
+    ("finish", "Finish", False),
+    ("slack", "Slack", False),
+    ("priority", "Priority", False),
+    ("resources", "Resources", False),
+    ("constraint", "Constraint", False),
+]
+
+COLUMN_LABELS: Dict[str, str] = {cid: label for cid, label, _ in ALL_COLUMNS}
+
+
+def default_visible_columns() -> List[str]:
+    return [cid for cid, _, vis in ALL_COLUMNS if vis]
+
+
+def duration_unit_suffix(unit: str) -> str:
+    return {"minutes": "m", "hours": "h", "weeks": "w"}.get(unit, "d")
+
+
+def minutes_to_unit(minutes: int, unit: str, hours_per_day: float = 8.0, days_per_week: int = 5) -> float:
+    hpd = max(1.0, float(hours_per_day))
+    dpw = max(1, int(days_per_week))
+    if unit == "minutes":
+        val = float(minutes)
+    elif unit == "hours":
+        val = minutes / 60.0
+    elif unit == "weeks":
+        val = minutes / (60.0 * hpd * dpw)
+    else:
+        val = minutes / (60.0 * hpd)
+    return round(val, 2)
+
+
+def unit_to_minutes(value: float, unit: str, hours_per_day: float = 8.0, days_per_week: int = 5) -> int:
+    hpd = max(1.0, float(hours_per_day))
+    dpw = max(1, int(days_per_week))
+    if unit == "minutes":
+        mins = value
+    elif unit == "hours":
+        mins = value * 60.0
+    elif unit == "weeks":
+        mins = value * 60.0 * hpd * dpw
+    else:
+        mins = value * 60.0 * hpd
+    return max(0, int(round(mins)))
+
+
+def format_duration_minutes(minutes: int, unit: str, hours_per_day: float = 8.0, days_per_week: int = 5) -> str:
+    val = minutes_to_unit(minutes, unit, hours_per_day, days_per_week)
+    text = f"{int(val)}" if float(val).is_integer() else f"{val:.1f}".rstrip("0").rstrip(".")
+    return f"{text}{duration_unit_suffix(unit)}"
+
+
+@dataclass
+class FileSettingsConfig:
+    """User-customizable Gantt bar appearance, table columns, duration units, and working time."""
+
+    duration_unit: str = "days"  # "minutes" | "hours" | "days" | "weeks"
+    visible_columns: List[str] = field(default_factory=default_visible_columns)
+    bar_colors: Dict[str, str] = field(default_factory=dict)
+    bar_radius: int = 7
+    bar_height: int = 19
+    bar_3d: bool = True
+    bar_label_mode: str = "name"  # "resources" | "name" | "duration" | "percent" | "none"
+    row_height: int = 30
+    timescale_mode: str = "week_day"  # "week_day" | "month_week" | "week_index"
+    show_vertical_grid: bool = True
+    show_horizontal_grid: bool = True
+    show_alternating_rows: bool = True
+    show_non_working_shading: bool = True
+    show_arrows: bool = True
+    show_status_line: bool = True
+    show_baseline_bars: bool = True
+    show_progress_overlay: bool = True
+    hours_per_day: float = 8.0
+    days_per_week: int = 5
+    # Python weekday convention: 0=Monday .. 6=Sunday
+    working_weekdays: List[int] = field(default_factory=lambda: [0, 1, 2, 3, 4])
+    morning_start: str = "09:00"
+    morning_end: str = "12:00"
+    afternoon_start: str = "13:00"
+    afternoon_end: str = "18:00"
+    # Task Table customization
+    table_font_family: str = ""  # empty = system default
+    table_font_size: int = 10
+    table_text_color: str = ""
+    table_header_bg: str = ""
+    table_header_text_color: str = ""
+    table_row_bg: str = ""
+    table_alternate_row_bg: str = ""
+    table_summary_row_bg: str = ""
+    show_project_summary_task: bool = False
 
 
 @dataclass
@@ -49,6 +149,7 @@ class AppConfig:
     gantt_zoom_px_per_day: int = 34
     recent_files: List[str] = field(default_factory=list)
     ribbon: RibbonConfig = field(default_factory=lambda: default_ribbon_config())
+    file_settings: FileSettingsConfig = field(default_factory=FileSettingsConfig)
 
 
 def default_ribbon_config() -> RibbonConfig:
@@ -171,7 +272,9 @@ def default_ribbon_config() -> RibbonConfig:
                         [
                             RibbonItemConfig("project_info", "large"),
                             RibbonItemConfig("edit_calendars", "large"),
+                            RibbonItemConfig("file_settings", "large"),
                         ],
+                        dialog_launcher="file_settings",
                     ),
                     RibbonGroupConfig(
                         "proj_schedule",
@@ -333,6 +436,60 @@ def _ribbon_from_dict(data: dict) -> RibbonConfig:
     )
 
 
+def _file_settings_from_dict(data: dict) -> FileSettingsConfig:
+    defaults = FileSettingsConfig()
+    raw_cols = data.get("visible_columns")
+    valid_ids = {cid for cid, _, _ in ALL_COLUMNS}
+    cols = [str(c) for c in raw_cols if str(c) in valid_ids] if isinstance(raw_cols, list) else []
+    raw_colors = data.get("bar_colors")
+    colors = (
+        {str(k): str(v) for k, v in raw_colors.items() if isinstance(v, str) and v.strip()}
+        if isinstance(raw_colors, dict)
+        else {}
+    )
+    raw_days = data.get("working_weekdays")
+    weekdays = (
+        sorted({int(d) for d in raw_days if 0 <= int(d) <= 6})
+        if isinstance(raw_days, list)
+        else defaults.working_weekdays
+    )
+    return FileSettingsConfig(
+        duration_unit=str(data.get("duration_unit", defaults.duration_unit)),
+        visible_columns=cols or defaults.visible_columns,
+        bar_colors=colors,
+        bar_radius=max(0, min(12, int(data.get("bar_radius", defaults.bar_radius)))),
+        bar_height=max(12, min(28, int(data.get("bar_height", defaults.bar_height)))),
+        bar_3d=bool(data.get("bar_3d", defaults.bar_3d)),
+        bar_label_mode=str(data.get("bar_label_mode", defaults.bar_label_mode)),
+        row_height=max(24, min(48, int(data.get("row_height", defaults.row_height)))),
+        timescale_mode=str(data.get("timescale_mode", defaults.timescale_mode)),
+        show_vertical_grid=bool(data.get("show_vertical_grid", defaults.show_vertical_grid)),
+        show_horizontal_grid=bool(data.get("show_horizontal_grid", defaults.show_horizontal_grid)),
+        show_alternating_rows=bool(data.get("show_alternating_rows", defaults.show_alternating_rows)),
+        show_non_working_shading=bool(data.get("show_non_working_shading", defaults.show_non_working_shading)),
+        show_arrows=bool(data.get("show_arrows", defaults.show_arrows)),
+        show_status_line=bool(data.get("show_status_line", defaults.show_status_line)),
+        show_baseline_bars=bool(data.get("show_baseline_bars", defaults.show_baseline_bars)),
+        show_progress_overlay=bool(data.get("show_progress_overlay", defaults.show_progress_overlay)),
+        hours_per_day=max(1.0, min(24.0, float(data.get("hours_per_day", defaults.hours_per_day)))),
+        days_per_week=max(1, min(7, int(data.get("days_per_week", defaults.days_per_week)))),
+        working_weekdays=weekdays or defaults.working_weekdays,
+        morning_start=str(data.get("morning_start", defaults.morning_start)),
+        morning_end=str(data.get("morning_end", defaults.morning_end)),
+        afternoon_start=str(data.get("afternoon_start", defaults.afternoon_start)),
+        afternoon_end=str(data.get("afternoon_end", defaults.afternoon_end)),
+        table_font_family=str(data.get("table_font_family", defaults.table_font_family)),
+        table_font_size=max(8, min(20, int(data.get("table_font_size", defaults.table_font_size)))),
+        table_text_color=str(data.get("table_text_color", defaults.table_text_color)),
+        table_header_bg=str(data.get("table_header_bg", defaults.table_header_bg)),
+        table_header_text_color=str(data.get("table_header_text_color", defaults.table_header_text_color)),
+        table_row_bg=str(data.get("table_row_bg", defaults.table_row_bg)),
+        table_alternate_row_bg=str(data.get("table_alternate_row_bg", defaults.table_alternate_row_bg)),
+        table_summary_row_bg=str(data.get("table_summary_row_bg", defaults.table_summary_row_bg)),
+        show_project_summary_task=bool(data.get("show_project_summary_task", defaults.show_project_summary_task)),
+    )
+
+
 def load_config(path: Optional[Path] = None) -> AppConfig:
     target = path or default_config_path()
     if not target.exists():
@@ -340,6 +497,8 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))
         ribbon = _ribbon_from_dict(raw.get("ribbon", {})) if isinstance(raw.get("ribbon"), dict) else default_ribbon_config()
+        fs_raw = raw.get("file_settings")
+        file_settings = _file_settings_from_dict(fs_raw) if isinstance(fs_raw, dict) else FileSettingsConfig()
         return AppConfig(
             theme=raw.get("theme", "light"),
             accent_color=raw.get("accent_color", "#0F6CBD"),
@@ -348,6 +507,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             gantt_zoom_px_per_day=int(raw.get("gantt_zoom_px_per_day", 34)),
             recent_files=list(raw.get("recent_files", []))[:10],
             ribbon=ribbon,
+            file_settings=file_settings,
         )
     except (OSError, ValueError, KeyError, TypeError):
         return AppConfig()
