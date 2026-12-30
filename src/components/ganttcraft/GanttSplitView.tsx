@@ -49,6 +49,7 @@ interface GanttSplitViewProps {
   onAssignResource: (taskId: number, resourceId: number, units: number) => void;
   onUpdateAssignment: (assignmentId: number, patch: { resourceId?: number; units?: number }) => void;
   onRemoveAssignment: (assignmentId: number) => void;
+  onCloseInspector: () => void;
 }
 
 const HEADER_H = 44;
@@ -152,6 +153,7 @@ export function GanttSplitView({
   onAssignResource,
   onUpdateAssignment,
   onRemoveAssignment,
+  onCloseInspector,
 }: GanttSplitViewProps) {
   const [dragPredId, setDragPredId] = useState<number | null>(null);
   const [dragPoint, setDragPoint] = useState<{ x: number; y: number } | null>(null);
@@ -981,11 +983,23 @@ export function GanttSplitView({
             style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
           >
             {/* Pinned Task Header */}
-            <div className="px-4 pt-3.5 pb-2.5 shrink-0">
-              <div className="text-[11px] font-mono" style={{ color: tokens.muted }}>
-                Task #{selectedTask.id} · WBS {selectedTask.wbs}
+            <div className="px-4 pt-3.5 pb-2.5 shrink-0 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-mono" style={{ color: tokens.muted }}>
+                  Task #{selectedTask.id} · WBS {selectedTask.wbs}
+                </div>
+                <div className="text-sm font-semibold mt-0.5 leading-snug break-words">{selectedTask.name}</div>
               </div>
-              <div className="text-sm font-semibold mt-0.5 leading-snug">{selectedTask.name}</div>
+              <button
+                type="button"
+                onClick={onCloseInspector}
+                aria-label="Close Task Information"
+                title="Close Task Information"
+                className="p-1 rounded shrink-0 -mr-1.5 -mt-1 cursor-pointer transition-colors hover:bg-black/10"
+                style={{ color: tokens.muted }}
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
 
             {/* Tab Bar */}

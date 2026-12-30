@@ -141,6 +141,8 @@ export function RibbonIcon({ id, className }: { id: string; className?: string }
       return <FileDown className={cls} aria-hidden="true" />;
     case 'open_help':
       return <HelpCircle className={cls} aria-hidden="true" />;
+    case 'open_customizations_help':
+      return <SlidersHorizontal className={cls} aria-hidden="true" />;
     case 'open_history':
       return <History className={cls} aria-hidden="true" />;
     case 'open_shortcuts':

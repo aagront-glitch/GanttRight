@@ -286,6 +286,22 @@ export function FileSettingsModal({
                         fillOpacity={draft.barColors.progressFill ? 0.85 : 0.45}
                       />
                     )}
+                    {draft.showArrows && (
+                      <g>
+                        <line
+                          x1={214}
+                          y1={20}
+                          x2={239}
+                          y2={20}
+                          stroke={draft.barColors.criticalArrow ?? tokens.critical}
+                          strokeWidth={1.5}
+                        />
+                        <polygon
+                          points="244,20 237,16.5 237,23.5"
+                          fill={draft.barColors.criticalArrow ?? tokens.critical}
+                        />
+                      </g>
+                    )}
                     <rect
                       x={244}
                       y={20 - draft.barHeight / 2}
@@ -366,6 +382,23 @@ export function FileSettingsModal({
                     3D Rounded Shading
                   </label>
                 </div>
+
+                <label
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-md border cursor-pointer text-xs"
+                  style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={draft.showArrows}
+                    onChange={(e) => setDraft({ ...draft, showArrows: e.target.checked })}
+                  />
+                  <div>
+                    <div className="font-semibold">Show Dependency Lines / Arrows in Gantt Chart</div>
+                    <div className="text-[11px]" style={{ color: tokens.muted }}>
+                      Toggle connector lines and arrowheads between linked tasks (synced with Gantt Display Area).
+                    </div>
+                  </div>
+                </label>
 
                 {/* Color Pickers for Every Bar Type */}
                 <div className="divide-y border rounded-md" style={{ borderColor: tokens.border }}>
@@ -754,7 +787,7 @@ export function FileSettingsModal({
                       onChange: (v: boolean) => setDraft({ ...draft, showAlternatingRows: v }),
                     },
                     {
-                      label: 'Show Dependency Arrows',
+                      label: 'Show Dependency Lines / Arrows',
                       checked: draft.showArrows,
                       onChange: (v: boolean) => setDraft({ ...draft, showArrows: v }),
                     },

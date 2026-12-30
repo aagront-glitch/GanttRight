@@ -108,8 +108,27 @@ function ensureHelpInRibbon(ribbon: AppSettings['ribbon']): AppSettings['ribbon'
     ...ribbon,
     tabs: ribbon.tabs.map((tab) => {
       if (tab.tabId !== 'help') return tab;
-      const alreadyHas = tab.groups.some((g) => g.items.some((it) => it.commandId === 'open_help'));
-      if (alreadyHas) return tab;
+      const filteredGroups = tab.groups.map((g) => ({
+        ...g,
+        items: g.items
+          .filter(
+            (it) => it.commandId !== 'open_customizations_help' && it.commandId !== 'open_shortcuts'
+          )
+          .map((it) =>
+            it.commandId === 'open_help' ||
+            it.commandId === 'open_history' ||
+            it.commandId === 'open_about'
+              ? { ...it, size: 'large' as const }
+              : it
+          ),
+      }));
+      const hasHelp = filteredGroups.some((g) => g.items.some((it) => it.commandId === 'open_help'));
+      if (hasHelp) {
+        return {
+          ...tab,
+          groups: filteredGroups,
+        };
+      }
       return {
         ...tab,
         groups: [
@@ -118,9 +137,8 @@ function ensureHelpInRibbon(ribbon: AppSettings['ribbon']): AppSettings['ribbon'
             label: 'Interactive Help',
             items: [
               { commandId: 'open_help', size: 'large' as const },
-              { commandId: 'open_shortcuts', size: 'small' as const },
-              { commandId: 'open_history', size: 'small' as const },
-              { commandId: 'open_about', size: 'small' as const },
+              { commandId: 'open_history', size: 'large' as const },
+              { commandId: 'open_about', size: 'large' as const },
             ],
           },
         ],
@@ -902,7 +920,17 @@ export default function App() {
         setOptionsOpen(true);
         break;
       case 'file_settings':
+      case 'file_settings_bars':
         setFileSettingsTab('bars');
+        break;
+      case 'file_settings_task_table':
+        setFileSettingsTab('task_table');
+        break;
+      case 'file_settings_columns':
+        setFileSettingsTab('columns');
+        break;
+      case 'file_settings_gantt':
+        setFileSettingsTab('gantt');
         break;
       case 'edit_calendars':
         setFileSettingsTab('working_time');
@@ -912,6 +940,9 @@ export default function App() {
         break;
       case 'open_help':
         setHelpSection('start');
+        break;
+      case 'open_customizations_help':
+        setHelpSection('customizations');
         break;
       case 'open_history':
         setHelpSection('history');
@@ -989,6 +1020,7 @@ export default function App() {
           onAssignResource={handleAssignResource}
           onUpdateAssignment={handleUpdateAssignment}
           onRemoveAssignment={handleRemoveAssignment}
+          onCloseInspector={() => setSettings((s) => ({ ...s, showInspector: false }))}
         />
       ) : (
         <OtherViews

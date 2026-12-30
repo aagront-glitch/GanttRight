@@ -1,0 +1,8 @@
+MPX,GanttRight,,,ANSI,.,2026-01-05
+30,Legacy MPX Fixture,,2026-01-05
+50,1,Jordan Lee,JL,95.00
+70,1,Planning,2d,0,100,
+70,2,Build Core,4d,0,25,1FS
+70,3,QA Check,2d,0,0,2SS+1d
+70,4,Ship,0d,0,0,2FS,3FS
+75,2,1,1.0
