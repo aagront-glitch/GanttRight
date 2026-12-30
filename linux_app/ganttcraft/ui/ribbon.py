@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List
+from typing import Dict, List, Optional
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -80,38 +79,74 @@ COMMAND_LABELS: Dict[str, str] = {
     "open_shortcuts": "Shortcuts",
 }
 
+TOGGLEABLE_COMMANDS = {"toggle_critical", "toggle_inspector"}
 
-class QuickAccessToolbar(QWidget):
-    """QAT row sitting above the ribbon tabs (Save, Undo, Redo + customize menu)."""
+
+class QuickAccessToolbar(QFrame):
+    """Colored top QAT/title strip matching the Fluent header bar."""
 
     command_triggered = pyqtSignal(str)
     customize_requested = pyqtSignal()
 
-    def __init__(self, commands: List[str], icon_color: str = "#201F1E") -> None:
+    def __init__(
+        self,
+        commands: List[str],
+        icon_color: str = "#FFFFFF",
+        title: str = "GanttRight",
+    ) -> None:
         super().__init__()
-        self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(8, 2, 8, 2)
-        self._layout.setSpacing(2)
+        self.setObjectName("qatBar")
+        self.setFixedHeight(36)
+        self._title_text = title
+        self._left_host = QWidget()
+        self._left_host.setStyleSheet("background: transparent;")
+        self._left_layout = QHBoxLayout(self._left_host)
+        self._left_layout.setContentsMargins(0, 0, 0, 0)
+        self._left_layout.setSpacing(2)
+
+        self._title_label = QLabel(title)
+        self._title_label.setObjectName("qatTitle")
+        self._title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._right_spacer = QWidget()
+        self._right_spacer.setStyleSheet("background: transparent;")
+        self._right_spacer.setFixedWidth(120)
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(10, 0, 10, 0)
+        root.setSpacing(8)
+        root.addWidget(self._left_host, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        root.addWidget(self._title_label, 1)
+        root.addWidget(self._right_spacer, 0, Qt.AlignmentFlag.AlignRight)
+
         self.rebuild(commands, icon_color)
 
-    def rebuild(self, commands: List[str], icon_color: str = "#201F1E") -> None:
-        while self._layout.count():
-            item = self._layout.takeAt(0)
+    def set_title(self, title: str) -> None:
+        self._title_text = title
+        self._title_label.setText(f"GanttRight — {title}" if title else "GanttRight")
+
+    def rebuild(self, commands: List[str], icon_color: str = "#FFFFFF") -> None:
+        while self._left_layout.count():
+            item = self._left_layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
 
         for cid in commands:
             btn = QToolButton()
-            btn.setObjectName("ribbonBtn")
+            btn.setObjectName("qatBtn")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setIcon(make_icon(cid, icon_color, 18))
-            btn.setIconSize(QSize(16, 16))
+            btn.setIconSize(QSize(15, 15))
+            btn.setFixedSize(28, 26)
             btn.setToolTip(COMMAND_LABELS.get(cid, cid))
             btn.clicked.connect(lambda _=False, cmd=cid: self.command_triggered.emit(cmd))
-            self._layout.addWidget(btn)
+            self._left_layout.addWidget(btn)
 
         menu_btn = QToolButton()
-        menu_btn.setObjectName("ribbonBtn")
+        menu_btn.setObjectName("qatBtn")
+        menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         menu_btn.setText("▾")
+        menu_btn.setFixedSize(22, 26)
         menu_btn.setToolTip("Customize Quick Access Toolbar")
         menu = QMenu(menu_btn)
         customize_action = QAction("Customize Ribbon & Toolbar...", menu)
@@ -119,8 +154,10 @@ class QuickAccessToolbar(QWidget):
         menu.addAction(customize_action)
         menu_btn.setMenu(menu)
         menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self._layout.addWidget(menu_btn)
-        self._layout.addStretch()
+        self._left_layout.addWidget(menu_btn)
+
+        est_width = max(84, len(commands) * 30 + 24)
+        self._right_spacer.setFixedWidth(est_width)
 
 
 class FluentRibbon(QFrame):
@@ -130,13 +167,24 @@ class FluentRibbon(QFrame):
     file_clicked = pyqtSignal()
     collapse_toggled = pyqtSignal(bool)
 
-    def __init__(self, config: RibbonConfig, icon_color: str = "#201F1E") -> None:
+    def __init__(
+        self,
+        config: RibbonConfig,
+        icon_color: str = "#1C2420",
+        accent_color: str = "#1D6F42",
+    ) -> None:
         super().__init__()
         self.setObjectName("ribbonContainer")
         self.config = config
         self.icon_color = icon_color
+        self.accent_color = accent_color
         self._active_tab_id: str = config.tabs[0].tab_id if config.tabs else "task"
         self._keytips_visible = False
+        self._toggled_states: Dict[str, bool] = {
+            "toggle_critical": True,
+            "toggle_inspector": True,
+        }
+        self._cmd_buttons: Dict[str, List[QToolButton]] = {}
         self._tab_group = QButtonGroup(self)
         self._tab_group.setExclusive(True)
 
@@ -146,27 +194,46 @@ class FluentRibbon(QFrame):
 
         self.tab_strip = QFrame()
         self.tab_strip.setObjectName("tabStrip")
+        self.tab_strip.setFixedHeight(32)
         self.tab_layout = QHBoxLayout(self.tab_strip)
-        self.tab_layout.setContentsMargins(4, 2, 8, 0)
+        self.tab_layout.setContentsMargins(8, 2, 10, 0)
         self.tab_layout.setSpacing(2)
         root.addWidget(self.tab_strip)
 
         self.body = QWidget()
-        self.body.setMinimumHeight(92)
+        self.body.setObjectName("ribbonBody")
+        self.body.setFixedHeight(90)
         self.body_layout = QHBoxLayout(self.body)
-        self.body_layout.setContentsMargins(8, 6, 8, 4)
-        self.body_layout.setSpacing(6)
+        self.body_layout.setContentsMargins(8, 4, 8, 2)
+        self.body_layout.setSpacing(0)
         root.addWidget(self.body)
 
-        self.rebuild(config, icon_color)
+        self.rebuild(config, icon_color, accent_color)
+
+    def set_toggled(self, command_id: str, checked: bool) -> None:
+        self._toggled_states[command_id] = checked
+        for btn in self._cmd_buttons.get(command_id, []):
+            btn.blockSignals(True)
+            btn.setChecked(checked)
+            btn.blockSignals(False)
+            color = self.accent_color if checked else self.icon_color
+            is_large = btn.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+            btn.setIcon(make_icon(command_id, color, 22 if is_large else 16))
 
     def toggle_keytips(self) -> None:
         self._keytips_visible = not self._keytips_visible
-        self.rebuild(self.config, self.icon_color)
+        self.rebuild(self.config, self.icon_color, self.accent_color)
 
-    def rebuild(self, config: RibbonConfig, icon_color: str = "#201F1E") -> None:
+    def rebuild(
+        self,
+        config: RibbonConfig,
+        icon_color: str = "#1C2420",
+        accent_color: Optional[str] = None,
+    ) -> None:
         self.config = config
         self.icon_color = icon_color
+        if accent_color:
+            self.accent_color = accent_color
 
         # Clear tab strip
         for btn in self._tab_group.buttons():
@@ -178,6 +245,7 @@ class FluentRibbon(QFrame):
 
         file_btn = QPushButton("File [F]" if self._keytips_visible else "File")
         file_btn.setObjectName("fileTabBtn")
+        file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         file_btn.clicked.connect(self.file_clicked.emit)
         self.tab_layout.addWidget(file_btn)
 
@@ -189,8 +257,9 @@ class FluentRibbon(QFrame):
             label = f"{tab.label} [{tab.keytip}]" if self._keytips_visible else tab.label
             btn = QPushButton(label)
             btn.setObjectName("ribbonTabBtn")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setCheckable(True)
-            btn.setChecked(tab.tab_id == self._active_tab_id)
+            btn.setChecked(tab.tab_id == self._active_tab_id and not config.collapsed)
             btn.clicked.connect(lambda _=False, tid=tab.tab_id: self._switch_tab(tid))
             self._tab_group.addButton(btn)
             self.tab_layout.addWidget(btn)
@@ -198,8 +267,10 @@ class FluentRibbon(QFrame):
         self.tab_layout.addStretch()
 
         collapse_btn = QToolButton()
-        collapse_btn.setObjectName("ribbonBtn")
+        collapse_btn.setObjectName("ribbonCollapseBtn")
+        collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         collapse_btn.setText("▾" if config.collapsed else "▴")
+        collapse_btn.setFixedSize(26, 24)
         collapse_btn.setToolTip("Expand ribbon" if config.collapsed else "Collapse ribbon")
         collapse_btn.clicked.connect(self._toggle_collapse)
         self.tab_layout.addWidget(collapse_btn)
@@ -219,9 +290,10 @@ class FluentRibbon(QFrame):
         self.config.collapsed = not self.config.collapsed
         self.body.setVisible(not self.config.collapsed)
         self.collapse_toggled.emit(self.config.collapsed)
-        self.rebuild(self.config, self.icon_color)
+        self.rebuild(self.config, self.icon_color, self.accent_color)
 
     def _render_active_groups(self, visible_tabs: List[RibbonTabConfig]) -> None:
+        self._cmd_buttons.clear()
         while self.body_layout.count():
             item = self.body_layout.takeAt(0)
             if item.widget():
@@ -243,45 +315,63 @@ class FluentRibbon(QFrame):
 
     def _build_group(self, group: RibbonGroupConfig) -> QWidget:
         wrap = QWidget()
+        wrap.setStyleSheet("background: transparent;")
         v = QVBoxLayout(wrap)
-        v.setContentsMargins(4, 0, 4, 0)
+        v.setContentsMargins(8, 2, 8, 2)
         v.setSpacing(2)
 
         controls = QHBoxLayout()
-        controls.setSpacing(2)
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(3)
         small_bucket: List[str] = []
+
+        def make_btn(cmd_id: str, large: bool) -> QToolButton:
+            btn = QToolButton()
+            btn.setObjectName("ribbonBtn")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            is_toggle = cmd_id in TOGGLEABLE_COMMANDS
+            checked = self._toggled_states.get(cmd_id, False) if is_toggle else False
+            if is_toggle:
+                btn.setCheckable(True)
+                btn.setChecked(checked)
+            icon_clr = self.accent_color if checked else self.icon_color
+            if large:
+                btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+                btn.setIcon(make_icon(cmd_id, icon_clr, 22))
+                btn.setIconSize(QSize(20, 20))
+                btn.setText(COMMAND_LABELS.get(cmd_id, cmd_id))
+                btn.setMinimumWidth(56)
+                btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+            else:
+                btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+                btn.setIcon(make_icon(cmd_id, icon_clr, 16))
+                btn.setIconSize(QSize(14, 14))
+                btn.setText(COMMAND_LABELS.get(cmd_id, cmd_id))
+                btn.setFixedHeight(21)
+                btn.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Fixed)
+            btn.setToolTip(COMMAND_LABELS.get(cmd_id, cmd_id))
+            btn.clicked.connect(lambda _=False, c=cmd_id: self.command_triggered.emit(c))
+            self._cmd_buttons.setdefault(cmd_id, []).append(btn)
+            return btn
 
         def flush_small() -> None:
             if not small_bucket:
                 return
             col = QWidget()
-            grid = QGridLayout(col)
-            grid.setContentsMargins(0, 0, 0, 0)
-            grid.setSpacing(1)
-            for row, cmd_id in enumerate(small_bucket):
-                btn = QToolButton()
-                btn.setObjectName("ribbonBtn")
-                btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-                btn.setIcon(make_icon(cmd_id, self.icon_color, 18))
-                btn.setIconSize(QSize(15, 15))
-                btn.setText(COMMAND_LABELS.get(cmd_id, cmd_id))
-                btn.clicked.connect(lambda _=False, c=cmd_id: self.command_triggered.emit(c))
-                grid.addWidget(btn, row, 0)
-            controls.addWidget(col)
+            col.setStyleSheet("background: transparent;")
+            col_layout = QVBoxLayout(col)
+            col_layout.setContentsMargins(0, 0, 0, 0)
+            col_layout.setSpacing(1)
+            for cmd_id in small_bucket:
+                col_layout.addWidget(make_btn(cmd_id, large=False))
+            col_layout.addStretch(1)
+            controls.addWidget(col, 0, Qt.AlignmentFlag.AlignTop)
             small_bucket.clear()
 
         for item in group.items:
             if item.size == "large":
                 flush_small()
-                btn = QToolButton()
-                btn.setObjectName("ribbonBtn")
-                btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-                btn.setIcon(make_icon(item.command_id, self.icon_color, 28))
-                btn.setIconSize(QSize(26, 26))
-                btn.setText(COMMAND_LABELS.get(item.command_id, item.command_id))
-                btn.setMinimumWidth(56)
-                btn.clicked.connect(lambda _=False, c=item.command_id: self.command_triggered.emit(c))
-                controls.addWidget(btn)
+                controls.addWidget(make_btn(item.command_id, large=True))
             else:
                 small_bucket.append(item.command_id)
                 if len(small_bucket) == 3:
@@ -291,7 +381,13 @@ class FluentRibbon(QFrame):
         v.addLayout(controls, 1)
 
         footer = QHBoxLayout()
-        footer.setContentsMargins(2, 0, 2, 0)
+        footer.setContentsMargins(0, 0, 0, 0)
+        footer.setSpacing(2)
+        if group.dialog_launcher:
+            spacer = QWidget()
+            spacer.setFixedWidth(14)
+            spacer.setStyleSheet("background: transparent;")
+            footer.addWidget(spacer)
         caption = QLabel(group.label)
         caption.setObjectName("groupCaption")
         caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -300,8 +396,9 @@ class FluentRibbon(QFrame):
         if group.dialog_launcher:
             launcher = QToolButton()
             launcher.setObjectName("ribbonBtn")
+            launcher.setCursor(Qt.CursorShape.PointingHandCursor)
             launcher.setText("↘")
-            launcher.setFixedSize(16, 16)
+            launcher.setFixedSize(14, 14)
             launcher.setToolTip(f"Open {group.label} settings")
             cmd = group.dialog_launcher
             launcher.clicked.connect(lambda _=False, c=cmd: self.command_triggered.emit(c))

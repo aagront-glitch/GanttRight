@@ -78,8 +78,8 @@ class FileSettingsConfig:
     bar_radius: int = 7
     bar_height: int = 19
     bar_3d: bool = True
-    bar_label_mode: str = "name"  # "resources" | "name" | "duration" | "percent" | "none"
-    row_height: int = 30
+    bar_label_mode: str = "resources"  # "resources" | "name" | "duration" | "percent" | "none"
+    row_height: int = 32
     timescale_mode: str = "week_day"  # "week_day" | "month_week" | "week_index"
     show_vertical_grid: bool = True
     show_horizontal_grid: bool = True
@@ -142,8 +142,8 @@ class RibbonConfig:
 
 @dataclass
 class AppConfig:
-    theme: str = "light"  # "light" | "dark" | "colorful"
-    accent_color: str = "#0F6CBD"
+    theme: str = "colorful"  # "light" | "dark" | "colorful"
+    accent_color: str = "#1D6F42"
     window_width: int = 1360
     window_height: int = 860
     gantt_zoom_px_per_day: int = 34

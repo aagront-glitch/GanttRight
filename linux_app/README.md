@@ -8,12 +8,21 @@ GanttRight is an original, clean-room desktop project management application for
 - The scheduling core is a **clean-room re-implementation** inspired by the documented behavior of the open-source [ProjectLibre](https://github.com/ProjectLibre/ProjectLibre) project. Please verify upstream CPAL/open-source licensing obligations when redistributing derived documentation or sample files.
 - Icons are generated procedurally via `QPainter` in `ganttcraft/ui/icons.py`.
 
-## Build & Run from Source
+## Quick Start (Recommended for Testing)
 
 ```bash
-# Ubuntu / Debian system libs
+# Ubuntu / Debian system libs (one-time)
 sudo apt install -y python3-venv python3-pip libxcb-cursor0 libgl1 libxkbcommon-x11-0
 
+chmod +x run.sh packaging/build_appimage.sh
+./run.sh
+```
+
+You can also pass a project file directly: `./run.sh path/to/schedule.xml`.
+
+## Build & Run Manually from Source
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt

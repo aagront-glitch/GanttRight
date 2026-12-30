@@ -1,12 +1,12 @@
-"""Custom QPainter Gantt Chart widget with timescales, summary brackets, arrows, and drag-to-link."""
+"""Custom QPainter Gantt Chart widget with timescales, summary brackets, true-hue 3D bars, and clean arrow layering."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QLinearGradient, QMouseEvent, QPainter, QPen, QPolygonF
+from PyQt6.QtGui import QBrush, QColor, QFont, QLinearGradient, QMouseEvent, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import QWidget
 
 from ..core.models import LinkType, Project, Task
@@ -15,17 +15,18 @@ from .themes import get_palette
 
 
 class GanttChartWidget(QWidget):
-    """Crisp custom-painted Gantt timeline aligned row-for-row with the task table."""
+    """Crisp custom-painted Gantt timeline aligned pixel-for-pixel with the task table."""
 
     task_selected = pyqtSignal(int)
     link_requested = pyqtSignal(int, int, str)  # pred_id, succ_id, link_type
 
     HEADER_HEIGHT = 44
+    LEFT_PAD = 12.0
 
     def __init__(
         self,
         project: Project,
-        theme: str = "light",
+        theme: str = "colorful",
         file_settings: Optional[FileSettingsConfig] = None,
     ) -> None:
         super().__init__()
@@ -43,7 +44,7 @@ class GanttChartWidget(QWidget):
 
     @property
     def row_height(self) -> int:
-        return max(24, min(48, int(self.file_settings.row_height)))
+        return max(26, min(44, int(self.file_settings.row_height)))
 
     def set_project(self, project: Project) -> None:
         self.project = project
@@ -68,21 +69,21 @@ class GanttChartWidget(QWidget):
     def _date_bounds(self) -> Tuple[datetime, datetime]:
         starts = [t.early_start for t in self.project.tasks if t.early_start]
         finishes = [t.early_finish for t in self.project.tasks if t.early_finish]
-        start = min(starts, default=self.project.start_date) - timedelta(days=2)
-        end = max(finishes, default=self.project.start_date + timedelta(days=14)) + timedelta(days=10)
+        start = min(starts, default=self.project.start_date) - timedelta(days=1)
+        end = max(finishes, default=self.project.start_date + timedelta(days=14)) + timedelta(days=8)
         start = start.replace(hour=0, minute=0, second=0, microsecond=0)
         end = end.replace(hour=23, minute=59, second=0, microsecond=0)
         return start, end
 
     def _x_for_dt(self, dt: datetime, origin: datetime) -> float:
         days = (dt - origin).total_seconds() / 86400.0
-        return days * self.px_per_day
+        return self.LEFT_PAD + days * self.px_per_day
 
     def _update_size(self) -> None:
         origin, end = self._date_bounds()
         total_days = max(21, int((end - origin).days) + 2)
         offset = 1 if self.file_settings.show_project_summary_task else 0
-        width = max(720, int(total_days * self.px_per_day) + 40)
+        width = max(720, int(total_days * self.px_per_day) + 120)
         height = max(360, self.HEADER_HEIGHT + (len(self.project.tasks) + offset) * self.row_height + 24)
         self.setMinimumSize(width, height)
 
@@ -105,8 +106,28 @@ class GanttChartWidget(QWidget):
                 res = self.project.get_resource(asn.resource_id)
                 if res:
                     names.append(res.initials or res.name)
-            return ", ".join(names)
+            return ", ".join(names) if names else task.name
         return task.name
+
+    def _draw_label_pill(
+        self,
+        p: QPainter,
+        x: float,
+        cy: float,
+        text: str,
+        fg: QColor,
+        bg: QColor,
+    ) -> None:
+        if not text:
+            return
+        fm = p.fontMetrics()
+        tw = fm.horizontalAdvance(text)
+        th = fm.height()
+        bg_c = QColor(bg)
+        bg_c.setAlpha(215)
+        p.fillRect(QRectF(x - 2.0, cy - th / 2.0, tw + 4.0, th), bg_c)
+        p.setPen(fg)
+        p.drawText(QPointF(x, cy + fm.ascent() / 2.0 - 1.5), text)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
@@ -118,70 +139,85 @@ class GanttChartWidget(QWidget):
         working_days = set(fs.working_weekdays)
         holidays = set(self.project.custom_holidays)
         rh = self.row_height
+        surface_c = QColor(pal.surface)
+        border_c = QColor(pal.border)
 
-        p.fillRect(self.rect(), QColor(pal.surface))
+        p.fillRect(self.rect(), surface_c)
+
+        # Header band background (matches web tokens.surfaceAlt)
+        p.fillRect(QRectF(0, 0, self.width(), self.HEADER_HEIGHT), QColor(pal.surface_alt))
 
         # Non-working day shading, vertical gridlines, and timescale labels
+        top_font = QFont(self.font())
+        top_font.setPointSizeF(9.5)
+        top_font.setBold(True)
+        sub_font = QFont(self.font())
+        sub_font.setPointSizeF(8.5)
+
         cur = origin
         week_num = 1
         for day_idx in range(total_days):
-            x = day_idx * self.px_per_day
+            x = self.LEFT_PAD + day_idx * self.px_per_day
             is_non_working = (cur.weekday() not in working_days) or (cur.date() in holidays)
+            is_week_start = cur.weekday() == 0 or day_idx == 0
+
             if fs.show_non_working_shading and is_non_working:
-                p.fillRect(QRectF(x, self.HEADER_HEIGHT, self.px_per_day, self.height()), QColor(pal.weekend_bg))
+                wk_c = QColor(pal.weekend_bg)
+                wk_c.setAlpha(140)
+                p.fillRect(QRectF(x, self.HEADER_HEIGHT, self.px_per_day, self.height()), wk_c)
             if fs.show_vertical_grid:
-                p.setPen(QPen(QColor(pal.border), 0.9))
+                gc = QColor(pal.border)
+                gc.setAlpha(230 if is_week_start else 102)
+                p.setPen(QPen(gc, 0.9))
                 p.drawLine(QPointF(x, self.HEADER_HEIGHT), QPointF(x, self.height()))
 
             if fs.timescale_mode == "month_week":
                 if cur.day == 1 or day_idx == 0:
+                    p.setFont(top_font)
                     p.setPen(QColor(pal.text))
-                    p.drawText(QRectF(x + 4, 2, 120, 18), Qt.AlignmentFlag.AlignLeft, cur.strftime("%B %Y"))
+                    p.drawText(QRectF(x + 4, 3, 130, 18), Qt.AlignmentFlag.AlignLeft, cur.strftime("%B %Y"))
                 if cur.weekday() == 0:
+                    p.setFont(sub_font)
                     p.setPen(QColor(pal.muted))
-                    p.drawText(QRectF(x + 2, 22, 70, 18), Qt.AlignmentFlag.AlignLeft, f"W{cur.isocalendar().week}")
+                    p.drawText(QRectF(x + 2, 23, 70, 18), Qt.AlignmentFlag.AlignLeft, f"W{cur.isocalendar().week}")
             elif fs.timescale_mode == "week_index":
-                if cur.weekday() == 0 or day_idx == 0:
+                if is_week_start:
+                    p.setFont(top_font)
                     p.setPen(QColor(pal.text))
-                    p.drawText(QRectF(x + 4, 2, 100, 18), Qt.AlignmentFlag.AlignLeft, f"Week {week_num}")
+                    p.drawText(QRectF(x + 4, 3, 100, 18), Qt.AlignmentFlag.AlignLeft, f"W{week_num}")
                     week_num += 1
                 if self.px_per_day >= 22:
+                    p.setFont(sub_font)
                     p.setPen(QColor(pal.muted))
                     p.drawText(
-                        QRectF(x, 22, self.px_per_day, 18),
+                        QRectF(x, 23, self.px_per_day, 18),
                         Qt.AlignmentFlag.AlignCenter,
-                        cur.strftime("%a")[0],
+                        f"D{day_idx + 1}",
                     )
             else:
-                if cur.weekday() == 0 or day_idx == 0:
+                if is_week_start:
+                    p.setFont(top_font)
                     p.setPen(QColor(pal.text))
-                    p.drawText(QRectF(x + 4, 2, 120, 18), Qt.AlignmentFlag.AlignLeft, cur.strftime("%b %d"))
+                    p.drawText(QRectF(x + 4, 3, 120, 18), Qt.AlignmentFlag.AlignLeft, cur.strftime("%b %d"))
                 if self.px_per_day >= 22:
+                    p.setFont(sub_font)
                     p.setPen(QColor(pal.muted))
                     p.drawText(
-                        QRectF(x, 22, self.px_per_day, 18),
+                        QRectF(x, 23, self.px_per_day, 18),
                         Qt.AlignmentFlag.AlignCenter,
                         cur.strftime("%d"),
                     )
             cur += timedelta(days=1)
 
-        # Header borders
-        p.fillRect(QRectF(0, 0, self.width(), 1), QColor(pal.border))
-        p.setPen(QPen(QColor(pal.border), 1))
+        # Header bottom border
+        p.setPen(QPen(border_c, 1.0))
         p.drawLine(QPointF(0, self.HEADER_HEIGHT), QPointF(self.width(), self.HEADER_HEIGHT))
-
-        # Status date vertical line
-        if fs.show_status_line and self.project.status_date:
-            sx = self._x_for_dt(self.project.status_date, origin)
-            pen = QPen(self._color("status_line", pal.status_line), 1.5, Qt.PenStyle.DashLine)
-            p.setPen(pen)
-            p.drawLine(QPointF(sx, self.HEADER_HEIGHT), QPointF(sx, self.height()))
 
         task_base_color = self._color("task_bar", pal.task_bar)
         crit_base_color = self._color("critical_bar", pal.critical)
         sum_base_color = self._color("summary_bar", pal.summary_bar)
         ms_base_color = self._color("milestone", pal.critical)
-        base_bar_color = self._color("baseline_bar", pal.border)
+        base_bar_color = self._color("baseline_bar", "#64748B")
         custom_prog_color = fs.bar_colors.get("progress_fill", "")
 
         # Optional Project Summary Task top row
@@ -189,37 +225,28 @@ class GanttChartWidget(QWidget):
         if fs.show_project_summary_task:
             sy = self.HEADER_HEIGHT
             sum_bg = QColor(fs.table_summary_row_bg) if fs.table_summary_row_bg else QColor(pal.surface_alt)
-            sum_bg.setAlpha(185)
+            sum_bg.setAlpha(190)
             p.fillRect(QRectF(0, sy, self.width(), rh), sum_bg)
             if fs.show_horizontal_grid:
-                p.setPen(QPen(QColor(pal.border), 0.9))
+                hc = QColor(pal.border)
+                hc.setAlpha(180)
+                p.setPen(QPen(hc, 0.9))
                 p.drawLine(QPointF(0, sy + rh), QPointF(self.width(), sy + rh))
-            starts = [t.early_start for t in self.project.tasks if t.early_start]
-            finishes = [t.early_finish for t in self.project.tasks if t.early_finish]
-            if starts and finishes:
-                px1 = self._x_for_dt(min(starts), origin)
-                px2 = self._x_for_dt(max(finishes), origin)
-                rect = QRectF(px1, sy + max(4.0, (rh - 12.0) / 2.0), max(10.0, px2 - px1), 6)
-                p.setBrush(QBrush(sum_base_color))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.drawRect(rect)
-                by = rect.bottom()
-                p.drawPolygon(QPolygonF([QPointF(px1, by), QPointF(px1 + 5.5, by), QPointF(px1, by + 6.5)]))
-                p.drawPolygon(QPolygonF([QPointF(px2, by), QPointF(px2 - 5.5, by), QPointF(px2, by + 6.5)]))
 
-        # Task rows and bars
-        self._bar_rects.clear()
+        # Horizontal row stripes
         for row, task in enumerate(self.project.tasks):
             y = self.HEADER_HEIGHT + (row + summary_offset) * rh
             if task.id == self.selected_task_id:
-                p.fillRect(QRectF(0, y, self.width(), rh), QColor(pal.hover))
+                sel_c = QColor(pal.hover)
+                sel_c.setAlpha(240)
+                p.fillRect(QRectF(0, y, self.width(), rh), sel_c)
             elif task.summary and fs.table_summary_row_bg:
                 c = QColor(fs.table_summary_row_bg)
-                c.setAlpha(160)
+                c.setAlpha(140)
                 p.fillRect(QRectF(0, y, self.width(), rh), c)
             elif fs.show_alternating_rows and row % 2 == 1:
                 alt = QColor(fs.table_alternate_row_bg) if fs.table_alternate_row_bg else QColor(pal.surface_alt)
-                alt.setAlpha(140 if fs.table_alternate_row_bg else 95)
+                alt.setAlpha(140 if fs.table_alternate_row_bg else 115)
                 p.fillRect(QRectF(0, y, self.width(), rh), alt)
             elif fs.table_row_bg:
                 base_bg = QColor(fs.table_row_bg)
@@ -227,14 +254,93 @@ class GanttChartWidget(QWidget):
                 p.fillRect(QRectF(0, y, self.width(), rh), base_bg)
 
             if fs.show_horizontal_grid:
-                p.setPen(QPen(QColor(pal.border), 0.7))
+                hc = QColor(pal.border)
+                hc.setAlpha(128)
+                p.setPen(QPen(hc, 0.8))
                 p.drawLine(QPointF(0, y + rh), QPointF(self.width(), y + rh))
 
+        # Status date vertical line
+        if fs.show_status_line and self.project.status_date:
+            sx = self._x_for_dt(self.project.status_date, origin)
+            pen = QPen(self._color("status_line", pal.status_line), 1.6, Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.drawLine(QPointF(sx, self.HEADER_HEIGHT), QPointF(sx, self.height()))
+
+        # Pass 1: Precompute bar geometry for every task
+        self._bar_rects.clear()
+        labels_to_draw: List[Tuple[float, float, str]] = []
+        bar_h = min(float(fs.bar_height), max(12.0, rh - 6.0))
+        radius = min(float(fs.bar_radius), bar_h / 2.0)
+
+        for row, task in enumerate(self.project.tasks):
             if task.early_start is None or task.early_finish is None:
                 continue
-
+            y = self.HEADER_HEIGHT + (row + summary_offset) * rh
+            cy = y + rh / 2.0
             x1 = self._x_for_dt(task.early_start, origin)
             x2 = self._x_for_dt(task.early_finish, origin)
+            if task.milestone:
+                r = 7.0
+                self._bar_rects[task.id] = QRectF(x1 - r, cy - r, r * 2, r * 2)
+            elif task.summary:
+                self._bar_rects[task.id] = QRectF(x1, cy - 6.0, max(8.0, x2 - x1), 6.0)
+            else:
+                width = max(14.0, x2 - x1)
+                self._bar_rects[task.id] = QRectF(x1, cy - bar_h / 2.0, width, bar_h)
+
+        # Pass 2: Draw dependency arrows BEHIND bars and labels
+        if fs.show_arrows:
+            norm_arrow = self._color("dependency_arrow", pal.muted)
+            crit_arrow = self._color("critical_arrow", pal.critical)
+            for task in self.project.tasks:
+                succ_rect = self._bar_rects.get(task.id)
+                if not succ_rect:
+                    continue
+                for dep in task.dependencies:
+                    pred_rect = self._bar_rects.get(dep.predecessor_id)
+                    if not pred_rect:
+                        continue
+                    is_crit = self.show_critical and task.critical
+                    arrow_c = crit_arrow if is_crit else norm_arrow
+                    p.setPen(QPen(arrow_c, 1.45 if is_crit else 1.1))
+                    p.setBrush(QBrush(arrow_c))
+                    sx = pred_rect.left() if dep.link_type in (LinkType.SS, LinkType.SF) else pred_rect.right()
+                    sy = pred_rect.center().y()
+                    tx = succ_rect.right() if dep.link_type in (LinkType.FF, LinkType.SF) else succ_rect.left()
+                    ty = succ_rect.center().y()
+                    mid_x = max(sx + 10.0, tx - 10.0) if dep.link_type == LinkType.FS else sx + 12.0
+                    p.drawLine(QPointF(sx, sy), QPointF(mid_x, sy))
+                    p.drawLine(QPointF(mid_x, sy), QPointF(mid_x, ty))
+                    p.drawLine(QPointF(mid_x, ty), QPointF(tx, ty))
+                    direction = -1.0 if tx < mid_x else 1.0
+                    p.drawPolygon(QPolygonF([
+                        QPointF(tx, ty),
+                        QPointF(tx - 5.5 * direction, ty - 3.2),
+                        QPointF(tx - 5.5 * direction, ty + 3.2),
+                    ]))
+
+        # Optional Project Summary bracket bar
+        if fs.show_project_summary_task:
+            starts = [t.early_start for t in self.project.tasks if t.early_start]
+            finishes = [t.early_finish for t in self.project.tasks if t.early_finish]
+            if starts and finishes:
+                sy = self.HEADER_HEIGHT
+                pcy = sy + rh / 2.0
+                px1 = self._x_for_dt(min(starts), origin)
+                px2 = max(px1 + 10.0, self._x_for_dt(max(finishes), origin))
+                p.setBrush(QBrush(sum_base_color))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawRoundedRect(QRectF(px1, pcy - 6.0, px2 - px1, 6.0), 1.0, 1.0)
+                p.drawPolygon(QPolygonF([QPointF(px1, pcy), QPointF(px1 + 5.5, pcy), QPointF(px1, pcy + 6.5)]))
+                p.drawPolygon(QPolygonF([QPointF(px2, pcy), QPointF(px2 - 5.5, pcy), QPointF(px2, pcy + 6.5)]))
+
+        # Pass 3: Draw bars, summary brackets, baselines, and milestone diamonds
+        for row, task in enumerate(self.project.tasks):
+            rect = self._bar_rects.get(task.id)
+            if rect is None or task.early_start is None or task.early_finish is None:
+                continue
+            y = self.HEADER_HEIGHT + (row + summary_offset) * rh
+            cy = y + rh / 2.0
             is_crit = self.show_critical and task.critical
             bar_color = crit_base_color if is_crit else task_base_color
 
@@ -253,8 +359,7 @@ class GanttChartWidget(QWidget):
                     p.drawRoundedRect(QRectF(bx1, y + rh - 5.5, max(8.0, bx2 - bx1), 3.6), 1.8, 1.8)
 
             if task.milestone:
-                cx = x1
-                cy = y + rh / 2.0
+                cx = rect.center().x()
                 r = 7.0
                 poly = QPolygonF([
                     QPointF(cx, cy - r),
@@ -262,54 +367,57 @@ class GanttChartWidget(QWidget):
                     QPointF(cx, cy + r),
                     QPointF(cx - r, cy),
                 ])
-                p.setBrush(QBrush(ms_base_color if not is_crit else crit_base_color))
+                p.setBrush(QBrush(crit_base_color if is_crit else ms_base_color))
                 p.setPen(Qt.PenStyle.NoPen)
                 p.drawPolygon(poly)
-                self._bar_rects[task.id] = QRectF(cx - r, cy - r, r * 2, r * 2)
-                p.setPen(QColor(pal.muted))
-                p.drawText(QPointF(cx + 12, cy + 4), task.early_start.strftime("%b %d"))
+                if fs.bar_label_mode != "none":
+                    labels_to_draw.append((cx + 12.0, cy, task.early_start.strftime("%b %d")))
             elif task.summary:
-                rect = QRectF(x1, y + max(4.0, (rh - 12.0) / 2.0), max(8.0, x2 - x1), 6)
+                # Preserved flat summary bracket geometry
                 p.setBrush(QBrush(sum_base_color))
                 p.setPen(Qt.PenStyle.NoPen)
-                p.drawRect(rect)
-                # Bracket ticks (preserved geometry)
+                p.drawRoundedRect(rect, 1.0, 1.0)
                 by = rect.bottom()
-                p.drawPolygon(QPolygonF([QPointF(x1, by), QPointF(x1 + 5, by), QPointF(x1, by + 6)]))
-                p.drawPolygon(QPolygonF([QPointF(x2, by), QPointF(x2 - 5, by), QPointF(x2, by + 6)]))
-                self._bar_rects[task.id] = rect
+                p.drawPolygon(QPolygonF([QPointF(rect.left(), by), QPointF(rect.left() + 5.0, by), QPointF(rect.left(), by + 6.0)]))
+                p.drawPolygon(QPolygonF([QPointF(rect.right(), by), QPointF(rect.right() - 5.0, by), QPointF(rect.right(), by + 6.0)]))
             else:
-                width = max(14.0, x2 - x1)
-                bar_h = min(float(fs.bar_height), max(12.0, rh - 6.0))
-                bar_y = y + (rh - bar_h) / 2.0
-                radius = min(float(fs.bar_radius), bar_h / 2.0)
-                rect = QRectF(x1, bar_y, width, bar_h)
-
+                width = rect.width()
                 if fs.bar_3d:
                     # Soft grounded drop shadow
                     p.setBrush(QBrush(QColor(0, 0, 0, 56)))
                     p.setPen(Qt.PenStyle.NoPen)
-                    p.drawRoundedRect(rect.translated(0.0, 1.5), radius, radius)
+                    p.drawRoundedRect(rect.translated(0.0, 1.4), radius, radius)
 
-                    # 3D vertical linear gradient (lighter top -> base mid -> deeper bottom)
-                    body_grad = QLinearGradient(rect.left(), rect.top(), rect.left(), rect.bottom())
-                    body_grad.setColorAt(0.0, bar_color.lighter(132))
-                    body_grad.setColorAt(0.45, bar_color)
-                    body_grad.setColorAt(1.0, bar_color.darker(136))
-                    p.setBrush(QBrush(body_grad))
-                    p.setPen(QPen(bar_color.darker(150), 0.9))
+                    # Pure base color fill (prevents HSL/lighter() hue shifts like crimson -> orange)
+                    p.setBrush(QBrush(bar_color))
+                    p.setPen(Qt.PenStyle.NoPen)
                     p.drawRoundedRect(rect, radius, radius)
 
-                    # Top specular sheen
+                    # Translucent 3D overlay shading matching web SVG gradient
+                    shade_grad = QLinearGradient(rect.left(), rect.top(), rect.left(), rect.bottom())
+                    shade_grad.setColorAt(0.0, QColor(255, 255, 255, 82))
+                    shade_grad.setColorAt(0.32, QColor(255, 255, 255, 30))
+                    shade_grad.setColorAt(0.55, QColor(0, 0, 0, 5))
+                    shade_grad.setColorAt(1.0, QColor(0, 0, 0, 82))
+                    p.setBrush(QBrush(shade_grad))
+                    p.setPen(QPen(QColor(0, 0, 0, 62), 0.7))
+                    p.drawRoundedRect(rect, radius, radius)
+
+                    # Top specular gloss highlight capsule
                     if width > 16.0:
-                        gloss_rect = QRectF(rect.left() + 2.0, rect.top() + 1.4, width - 4.0, min(6.2, bar_h * 0.34))
+                        gloss_rect = QRectF(
+                            rect.left() + 2.0,
+                            rect.top() + 1.4,
+                            width - 4.0,
+                            min(6.2, rect.height() * 0.34),
+                        )
                         gloss_grad = QLinearGradient(
                             gloss_rect.left(),
                             gloss_rect.top(),
                             gloss_rect.left(),
                             gloss_rect.bottom(),
                         )
-                        gloss_grad.setColorAt(0.0, QColor(255, 255, 255, 118))
+                        gloss_grad.setColorAt(0.0, QColor(255, 255, 255, 122))
                         gloss_grad.setColorAt(1.0, QColor(255, 255, 255, 0))
                         p.setBrush(QBrush(gloss_grad))
                         p.setPen(Qt.PenStyle.NoPen)
@@ -317,7 +425,7 @@ class GanttChartWidget(QWidget):
 
                     # Subtle inner rim highlight
                     p.setBrush(Qt.BrushStyle.NoBrush)
-                    p.setPen(QPen(QColor(255, 255, 255, 62), 0.7))
+                    p.setPen(QPen(QColor(255, 255, 255, 58), 0.65))
                     p.drawRoundedRect(
                         rect.adjusted(0.8, 0.8, -0.8, -0.8),
                         max(2.0, radius - 0.8),
@@ -325,13 +433,13 @@ class GanttChartWidget(QWidget):
                     )
                 else:
                     p.setBrush(QBrush(bar_color))
-                    p.setPen(QPen(bar_color.darker(120), 0.8))
+                    p.setPen(QPen(QColor(0, 0, 0, 48), 0.7))
                     p.drawRoundedRect(rect, radius, radius)
 
                 # Progress overlay bar
                 if fs.show_progress_overlay and task.percent_complete > 0:
                     pw = max(6.0, (width - 4.0) * (min(100, task.percent_complete) / 100.0))
-                    prog_rect = QRectF(x1 + 2.0, bar_y + bar_h - 6.8, pw, 4.6)
+                    prog_rect = QRectF(rect.left() + 2.0, rect.bottom() - 6.8, pw, 4.6)
                     if custom_prog_color and QColor(custom_prog_color).isValid():
                         p.setBrush(QBrush(QColor(custom_prog_color)))
                     else:
@@ -341,42 +449,24 @@ class GanttChartWidget(QWidget):
                             prog_rect.left(),
                             prog_rect.bottom(),
                         )
-                        prog_grad.setColorAt(0.0, QColor(0, 0, 0, 75))
-                        prog_grad.setColorAt(1.0, QColor(0, 0, 0, 155))
+                        prog_grad.setColorAt(0.0, QColor(0, 0, 0, 72))
+                        prog_grad.setColorAt(0.5, QColor(0, 0, 0, 118))
+                        prog_grad.setColorAt(1.0, QColor(0, 0, 0, 158))
                         p.setBrush(QBrush(prog_grad))
                     p.setPen(Qt.PenStyle.NoPen)
                     p.drawRoundedRect(prog_rect, 2.3, 2.3)
 
-                self._bar_rects[task.id] = rect
                 lbl = self._task_label(task)
                 if lbl:
-                    p.setPen(QColor(pal.muted))
-                    p.drawText(QPointF(x2 + 7, y + rh / 2.0 + 4.0), lbl)
+                    labels_to_draw.append((rect.right() + 7.0, cy, lbl))
 
-        # Dependency arrows
-        if fs.show_arrows:
-            norm_arrow = self._color("dependency_arrow", pal.muted)
-            crit_arrow = self._color("critical_arrow", pal.critical)
-            for task in self.project.tasks:
-                succ_rect = self._bar_rects.get(task.id)
-                if not succ_rect:
-                    continue
-                for dep in task.dependencies:
-                    pred_rect = self._bar_rects.get(dep.predecessor_id)
-                    if not pred_rect:
-                        continue
-                    is_crit = self.show_critical and task.critical
-                    p.setPen(QPen(crit_arrow if is_crit else norm_arrow, 1.3))
-                    sx = pred_rect.left() if dep.link_type in (LinkType.SS, LinkType.SF) else pred_rect.right()
-                    sy = pred_rect.center().y()
-                    tx = succ_rect.right() if dep.link_type in (LinkType.FF, LinkType.SF) else succ_rect.left()
-                    ty = succ_rect.center().y()
-                    mid_x = max(sx + 10, tx - 10) if dep.link_type == LinkType.FS else sx + 12
-                    p.drawLine(QPointF(sx, sy), QPointF(mid_x, sy))
-                    p.drawLine(QPointF(mid_x, sy), QPointF(mid_x, ty))
-                    p.drawLine(QPointF(mid_x, ty), QPointF(tx, ty))
-                    # Arrowhead
-                    p.drawPolygon(QPolygonF([QPointF(tx, ty), QPointF(tx - 5, ty - 3), QPointF(tx - 5, ty + 3)]))
+        # Pass 4: Draw text labels LAST with subtle background mask so arrows never cut across text
+        lbl_font = QFont(self.font())
+        lbl_font.setPointSizeF(8.8)
+        p.setFont(lbl_font)
+        lbl_fg = QColor(pal.muted)
+        for lx, ly, text in labels_to_draw:
+            self._draw_label_pill(p, lx, ly, text, lbl_fg, surface_c)
 
         # Active drag-to-link preview line
         if self._drag_source_id is not None and self._drag_pos is not None:

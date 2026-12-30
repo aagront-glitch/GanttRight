@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QKeySequence, QShortcut
 from PyQt6.QtPrintSupport import QPrinter
 from PyQt6.QtWidgets import (
@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -62,6 +63,7 @@ from .backstage import BackstageView
 from .baseline_dialog import SaveBaselineDialog
 from .file_settings_dialog import FileSettingsDialog
 from .gantt_widget import GanttChartWidget
+from .icons import make_icon
 from .network_widget import NetworkDiagramWidget
 from .options_dialog import OptionsDialog
 from .ribbon import FluentRibbon, QuickAccessToolbar
@@ -78,6 +80,8 @@ class MainWindow(QMainWindow):
         self.last_saved_at: Optional[datetime] = None
         self.selected_task_id: Optional[int] = self.project.tasks[0].id if self.project.tasks else None
         self._updating_table = False
+        self._syncing_scroll = False
+        self._status_view_btns: dict[str, QToolButton] = {}
 
         self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
         self.resize(self.config.window_width, self.config.window_height)
@@ -98,12 +102,13 @@ class MainWindow(QMainWindow):
         ws_layout.setSpacing(0)
 
         pal = get_palette(self.config.theme)
-        self.qat = QuickAccessToolbar(self.config.ribbon.qat_commands, pal.text)
+        self.qat = QuickAccessToolbar(self.config.ribbon.qat_commands, pal.tab_strip_fg, self.project.title)
+        self.qat.set_title(self.project.title)
         self.qat.command_triggered.connect(self.handle_command)
         self.qat.customize_requested.connect(self.open_options)
         ws_layout.addWidget(self.qat)
 
-        self.ribbon = FluentRibbon(self.config.ribbon, pal.text)
+        self.ribbon = FluentRibbon(self.config.ribbon, pal.text, pal.accent)
         self.ribbon.command_triggered.connect(self.handle_command)
         self.ribbon.file_clicked.connect(lambda: self.root_stack.setCurrentIndex(1))
         self.ribbon.collapse_toggled.connect(lambda _: save_config(self.config))
@@ -116,7 +121,11 @@ class MainWindow(QMainWindow):
         self.task_table.setHorizontalHeaderLabels(["WBS", "Task Name", "Dur (d)", "%", "Pred"])
         self.task_table.setAlternatingRowColors(True)
         self.task_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.task_table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.task_table.setShowGrid(True)
+        self.task_table.setFrameShape(QFrame.Shape.NoFrame)
         self.task_table.verticalHeader().setVisible(False)
+        self.task_table.horizontalHeader().setFixedHeight(GanttChartWidget.HEADER_HEIGHT)
         self.task_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.task_table.itemChanged.connect(self._on_task_cell_edited)
         self.task_table.currentCellChanged.connect(self._on_task_row_changed)
@@ -126,23 +135,29 @@ class MainWindow(QMainWindow):
         self.gantt_chart.set_zoom(self.config.gantt_zoom_px_per_day)
         self.gantt_chart.task_selected.connect(self._select_task_by_id)
         self.gantt_chart.link_requested.connect(self._on_drag_link)
-        gantt_scroll = QScrollArea()
-        gantt_scroll.setWidget(self.gantt_chart)
-        gantt_scroll.setWidgetResizable(True)
-        self.gantt_split.addWidget(gantt_scroll)
-        self.gantt_split.setSizes([420, 900])
+        self.gantt_scroll = QScrollArea()
+        self.gantt_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.gantt_scroll.setWidget(self.gantt_chart)
+        self.gantt_scroll.setWidgetResizable(True)
+        self.gantt_split.addWidget(self.gantt_scroll)
+        self.gantt_split.setSizes([460, 740])
+
+        # Keep Task Table and Gantt rows locked vertically while scrolling
+        self.task_table.verticalScrollBar().valueChanged.connect(self._sync_table_to_gantt)
+        self.gantt_scroll.verticalScrollBar().valueChanged.connect(self._sync_gantt_to_table)
 
         self.inspector = self._build_inspector()
         gantt_outer = QSplitter(Qt.Orientation.Horizontal)
         gantt_outer.addWidget(self.gantt_split)
         gantt_outer.addWidget(self.inspector)
-        gantt_outer.setSizes([1060, 260])
-        self.inspector.setVisible(False)
+        gantt_outer.setSizes([1040, 240])
+        self.inspector.setVisible(True)
         self.views_stack.addWidget(gantt_outer)
 
         # 1: Network diagram
         self.network_widget = NetworkDiagramWidget(self.project, self.config.theme)
         net_scroll = QScrollArea()
+        net_scroll.setFrameShape(QFrame.Shape.NoFrame)
         net_scroll.setWidget(self.network_widget)
         net_scroll.setWidgetResizable(True)
         self.views_stack.addWidget(net_scroll)
@@ -151,12 +166,14 @@ class MainWindow(QMainWindow):
         self.resource_table = QTableWidget(0, 5)
         self.resource_table.setHorizontalHeaderLabels(["Name", "Type", "Max Units", "Std Rate", "Group"])
         self.resource_table.setAlternatingRowColors(True)
+        self.resource_table.setFrameShape(QFrame.Shape.NoFrame)
         self.resource_table.verticalHeader().setVisible(False)
         self.resource_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.views_stack.addWidget(self.resource_table)
 
         # 3: WBS Tree view
         self.wbs_tree = QTreeWidget()
+        self.wbs_tree.setFrameShape(QFrame.Shape.NoFrame)
         self.wbs_tree.setHeaderLabels(["WBS", "Task", "Duration (d)", "Work (h)", "Critical"])
         self.views_stack.addWidget(self.wbs_tree)
 
@@ -181,21 +198,66 @@ class MainWindow(QMainWindow):
         )
         self.root_stack.addWidget(self.backstage)
 
-        # Status bar with zoom slider
+        # Status bar with view switcher icons and zoom slider
         self.status_selection = QLabel("Ready")
         self.statusBar().addWidget(self.status_selection, 1)
+
+        view_specs = [
+            ("view_gantt", "Gantt Chart"),
+            ("view_network", "Network Diagram"),
+            ("view_resources", "Resource Sheet"),
+            ("view_resource_usage", "Resource Usage"),
+            ("view_wbs", "WBS View"),
+        ]
+        for cid, tip in view_specs:
+            vbtn = QToolButton()
+            vbtn.setObjectName("statusViewBtn")
+            vbtn.setCheckable(True)
+            vbtn.setChecked(cid == "view_gantt")
+            vbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+            vbtn.setIconSize(QSize(14, 14))
+            vbtn.setFixedSize(24, 22)
+            vbtn.setToolTip(tip)
+            vbtn.clicked.connect(lambda _=False, cmd=cid: self.handle_command(cmd))
+            self._status_view_btns[cid] = vbtn
+            self.statusBar().addPermanentWidget(vbtn)
+
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
         self.zoom_slider.setRange(16, 80)
         self.zoom_slider.setValue(self.config.gantt_zoom_px_per_day)
-        self.zoom_slider.setFixedWidth(130)
+        self.zoom_slider.setFixedWidth(104)
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
-        self.statusBar().addPermanentWidget(QLabel("Zoom "))
+        self.zoom_label = QLabel(f" {self.config.gantt_zoom_px_per_day}px/d ")
         self.statusBar().addPermanentWidget(self.zoom_slider)
+        self.statusBar().addPermanentWidget(self.zoom_label)
+
+    def _sync_table_to_gantt(self, value: int) -> None:
+        if self._syncing_scroll:
+            return
+        self._syncing_scroll = True
+        self.gantt_scroll.verticalScrollBar().setValue(value)
+        self._syncing_scroll = False
+
+    def _sync_gantt_to_table(self, value: int) -> None:
+        if self._syncing_scroll:
+            return
+        self._syncing_scroll = True
+        self.task_table.verticalScrollBar().setValue(value)
+        self._syncing_scroll = False
 
     def _build_inspector(self) -> QFrame:
         frame = QFrame()
-        layout = QFormLayout(frame)
-        layout.setContentsMargins(12, 12, 12, 12)
+        frame.setObjectName("inspectorPane")
+        frame.setMinimumWidth(210)
+        outer = QVBoxLayout(frame)
+        outer.setContentsMargins(12, 10, 12, 12)
+        outer.setSpacing(8)
+        title = QLabel("Task Details")
+        title.setObjectName("inspectorTitle")
+        outer.addWidget(title)
+        layout = QFormLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
         self.insp_name = QLineEdit()
         self.insp_dur = QSpinBox()
         self.insp_dur.setRange(0, 365)
@@ -206,6 +268,7 @@ class MainWindow(QMainWindow):
         layout.addRow("Duration (d):", self.insp_dur)
         layout.addRow("% Complete:", self.insp_pct)
         layout.addRow("Notes:", self.insp_notes)
+        outer.addLayout(layout, 1)
         return frame
 
     def _bind_shortcuts(self) -> None:
@@ -217,12 +280,22 @@ class MainWindow(QMainWindow):
     def _apply_theme(self) -> None:
         self.setStyleSheet(build_qss(self.config.theme))
         pal = get_palette(self.config.theme)
-        self.qat.rebuild(self.config.ribbon.qat_commands, pal.text)
-        self.ribbon.rebuild(self.config.ribbon, pal.tab_strip_fg if self.config.theme != "colorful" else pal.text)
+        self.qat.rebuild(self.config.ribbon.qat_commands, pal.tab_strip_fg)
+        self.qat.set_title(self.project.title)
+        self.ribbon.rebuild(self.config.ribbon, pal.text, pal.accent)
+        self.ribbon.set_toggled("toggle_critical", self.gantt_chart.show_critical)
+        self.ribbon.set_toggled("toggle_inspector", self.inspector.isVisible())
+        self._refresh_status_view_icons()
         self.gantt_chart.theme = self.config.theme
         self.network_widget.theme = self.config.theme
         self.gantt_chart.update()
         self.network_widget.update()
+
+    def _refresh_status_view_icons(self) -> None:
+        pal = get_palette(self.config.theme)
+        for cid, btn in self._status_view_btns.items():
+            clr = pal.accent if btn.isChecked() else pal.muted
+            btn.setIcon(make_icon(cid, clr, 16))
 
     def _active_columns(self) -> List[str]:
         cols = [c for c in self.config.file_settings.visible_columns if c in COLUMN_LABELS]
@@ -288,8 +361,9 @@ class MainWindow(QMainWindow):
         self.task_table.setFont(table_font)
         hdr_bg = fs.table_header_bg or pal.surface_alt
         hdr_fg = fs.table_header_text_color or pal.muted
+        self.task_table.horizontalHeader().setFixedHeight(GanttChartWidget.HEADER_HEIGHT)
         self.task_table.horizontalHeader().setStyleSheet(
-            f"QHeaderView::section {{ background-color: {hdr_bg}; color: {hdr_fg}; border: none; border-right: 1px solid {pal.border}; border-bottom: 1px solid {pal.border}; padding: 4px; }}"
+            f"QHeaderView::section {{ background-color: {hdr_bg}; color: {hdr_fg}; border: none; border-right: 1px solid {pal.border}; border-bottom: 1px solid {pal.border}; padding: 0px 8px; font-weight: 600; font-size: 11px; }}"
         )
         self.task_table.setAlternatingRowColors(fs.show_alternating_rows)
         self.task_table.setColumnCount(len(cols))
@@ -307,7 +381,7 @@ class MainWindow(QMainWindow):
         summary_bg = QColor(fs.table_summary_row_bg) if fs.table_summary_row_bg else QColor(pal.surface_alt)
 
         if show_sum:
-            self.task_table.setRowHeight(0, fs.row_height)
+            self.task_table.setRowHeight(0, self.gantt_chart.row_height)
             bold_font = QFont(table_font)
             bold_font.setBold(True)
             starts = [t.early_start for t in self.project.tasks if t.early_start]
@@ -346,9 +420,14 @@ class MainWindow(QMainWindow):
                 self.task_table.setItem(0, col_idx, item)
 
         readonly_cols = {"id", "wbs", "start", "finish", "slack", "resources", "constraint"}
+        right_align_cols = {"duration", "percent", "slack", "priority"}
+        crit_override = fs.bar_colors.get("critical_bar", "")
+        crit_fg = QColor(crit_override) if (crit_override and QColor(crit_override).isValid()) else QColor(pal.critical)
+        bold_font = QFont(table_font)
+        bold_font.setBold(True)
         for row, task in enumerate(self.project.tasks):
             table_row = row + sum_offset
-            self.task_table.setRowHeight(table_row, fs.row_height)
+            self.task_table.setRowHeight(table_row, self.gantt_chart.row_height)
             bg = (
                 summary_bg
                 if (task.summary and fs.table_summary_row_bg)
@@ -356,15 +435,26 @@ class MainWindow(QMainWindow):
             )
             for col_idx, col_id in enumerate(cols):
                 item = QTableWidgetItem(self._cell_text_for_column(task, col_id))
+                if task.summary and col_id == "name":
+                    item.setFont(bold_font)
+                if col_id in right_align_cols:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                else:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 if bg is not None:
                     item.setBackground(bg)
-                if fg_color is not None:
+                if col_id == "name" and self.gantt_chart.show_critical and task.critical and not task.summary:
+                    item.setForeground(crit_fg)
+                elif col_id == "slack" and task.critical:
+                    item.setForeground(crit_fg)
+                elif fg_color is not None:
                     item.setForeground(fg_color)
                 if col_id in readonly_cols:
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.task_table.setItem(table_row, col_idx, item)
         self._updating_table = False
         self.gantt_chart.set_file_settings(fs)
+        self.qat.set_title(self.project.title)
 
         self.resource_table.setRowCount(len(self.project.resources))
         for row, res in enumerate(self.project.resources):
@@ -463,28 +553,43 @@ class MainWindow(QMainWindow):
     def _on_zoom_changed(self, value: int) -> None:
         self.config.gantt_zoom_px_per_day = value
         self.gantt_chart.set_zoom(value)
+        if hasattr(self, "zoom_label"):
+            self.zoom_label.setText(f" {value}px/d ")
+
+    def _set_active_status_view(self, cmd: str) -> None:
+        for cid, btn in self._status_view_btns.items():
+            btn.setChecked(cid == cmd)
+        self._refresh_status_view_icons()
 
     def handle_command(self, cmd: str) -> None:
         if cmd == "view_gantt":
             self.root_stack.setCurrentIndex(0)
             self.views_stack.setCurrentIndex(0)
+            self._set_active_status_view("view_gantt")
         elif cmd == "view_network":
             self.root_stack.setCurrentIndex(0)
             self.views_stack.setCurrentIndex(1)
+            self._set_active_status_view("view_network")
         elif cmd in ("view_resources", "view_resource_usage"):
             self.root_stack.setCurrentIndex(0)
             self.views_stack.setCurrentIndex(2)
+            self._set_active_status_view(cmd)
         elif cmd in ("view_wbs", "view_task_usage"):
             self.root_stack.setCurrentIndex(0)
             self.views_stack.setCurrentIndex(3)
+            self._set_active_status_view(cmd)
         elif cmd == "view_report":
             self.root_stack.setCurrentIndex(0)
             self.views_stack.setCurrentIndex(4)
         elif cmd == "toggle_inspector":
-            self.inspector.setVisible(not self.inspector.isVisible())
+            vis = not self.inspector.isVisible()
+            self.inspector.setVisible(vis)
+            self.ribbon.set_toggled("toggle_inspector", vis)
         elif cmd == "toggle_critical":
             self.gantt_chart.show_critical = not self.gantt_chart.show_critical
+            self.ribbon.set_toggled("toggle_critical", self.gantt_chart.show_critical)
             self.gantt_chart.update()
+            self.refresh_all()
         elif cmd == "insert_task":
             t = Task(id=self.project.allocate_task_id(), name="New Task", duration_minutes=self.project.minutes_per_day)
             self.commands.push(AddTaskCommand(t), self.project)
@@ -596,6 +701,7 @@ class MainWindow(QMainWindow):
     def _rename_project(self, new_title: str) -> None:
         self.project.title = new_title
         self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
+        self.qat.set_title(self.project.title)
 
     def _record_recent(self, path: Path) -> None:
         sp = str(path)
@@ -618,6 +724,7 @@ class MainWindow(QMainWindow):
         self.commands.clear()
         self.root_stack.setCurrentIndex(0)
         self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
+        self.qat.set_title(self.project.title)
         self.backstage.update_save_info(
             self.project.title, self.current_file, self.last_saved_at, self.config.recent_files
         )

@@ -1,4 +1,4 @@
-"""Fluent-inspired Light, Dark, and Colorful themes (original palettes, open fonts)."""
+"""Fluent-inspired Light, Dark, and Colorful themes matching the GanttRight web workbench."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ THEMES = {
         tab_strip_fg="#FFFFFF",
         backstage_rail_bg="#1D6F42",
         backstage_rail_fg="#FFFFFF",
-        border="#D8E2DC",
+        border="#D5E0D9",
         text="#1C2420",
         muted="#526059",
         hover="#E6F0EA",
@@ -97,24 +97,54 @@ THEMES = {
         critical="#C50F1F",
         task_bar="#1D6F42",
         summary_bar="#1F2933",
-        weekend_bg="#F0F5F2",
+        weekend_bg="#EEF4F0",
         status_line="#0F6CBD",
     ),
 }
 
 
 def get_palette(theme: str) -> ThemePalette:
-    return THEMES.get(theme, THEMES["light"])
+    return THEMES.get(theme, THEMES["colorful"])
 
 
 def build_qss(theme: str) -> str:
     p = get_palette(theme)
+    is_colored = theme == "colorful"
+    file_btn_bg = "rgba(255, 255, 255, 0.16)" if is_colored else p.accent
+    file_btn_hover = "rgba(255, 255, 255, 0.26)" if is_colored else p.accent_hover
+    qat_border = "rgba(255, 255, 255, 0.16)" if is_colored else p.border
+    tab_hover = "rgba(255, 255, 255, 0.14)" if is_colored else p.hover
+    tab_active_border = "#FFFFFF" if is_colored else p.accent
     return f"""
     QMainWindow, QWidget {{
         background-color: {p.window_bg};
         color: {p.text};
-        font-family: "Inter", "Carlito", "Noto Sans", sans-serif;
+        font-family: "Inter", "Carlito", "Noto Sans", "Liberation Sans", sans-serif;
         font-size: 12px;
+    }}
+    QFrame#qatBar {{
+        background-color: {p.tab_strip_bg};
+        border-bottom: 1px solid {qat_border};
+    }}
+    QLabel#qatTitle {{
+        background: transparent;
+        color: {p.tab_strip_fg};
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QToolButton#qatBtn {{
+        background: transparent;
+        color: {p.tab_strip_fg};
+        border: none;
+        border-radius: 4px;
+        padding: 4px 5px;
+    }}
+    QToolButton#qatBtn:hover {{
+        background-color: {tab_hover};
+    }}
+    QToolButton#qatBtn::menu-indicator {{
+        image: none;
+        width: 0px;
     }}
     QFrame#ribbonContainer {{
         background-color: {p.ribbon_bg};
@@ -123,54 +153,83 @@ def build_qss(theme: str) -> str:
     QFrame#tabStrip {{
         background-color: {p.tab_strip_bg};
     }}
+    QWidget#ribbonBody {{
+        background-color: {p.ribbon_bg};
+    }}
     QPushButton#ribbonTabBtn {{
         background: transparent;
         color: {p.tab_strip_fg};
         border: none;
-        padding: 6px 14px;
+        padding: 6px 13px 5px 13px;
         font-size: 12px;
         font-weight: 500;
         border-bottom: 2px solid transparent;
     }}
     QPushButton#ribbonTabBtn:hover {{
-        background-color: {p.hover if theme != 'colorful' else 'rgba(255,255,255,0.14)'};
+        background-color: {tab_hover};
     }}
     QPushButton#ribbonTabBtn:checked {{
-        font-weight: 600;
-        border-bottom: 2px solid {p.accent if theme != 'colorful' else '#FFFFFF'};
+        font-weight: 700;
+        border-bottom: 2px solid {tab_active_border};
     }}
     QPushButton#fileTabBtn {{
-        background-color: {p.accent};
+        background-color: {file_btn_bg};
         color: #FFFFFF;
         border: none;
         border-radius: 4px;
-        padding: 5px 16px;
-        margin: 2px 6px 2px 4px;
+        padding: 4px 15px;
+        margin: 2px 6px 3px 6px;
         font-weight: 600;
     }}
     QPushButton#fileTabBtn:hover {{
-        background-color: {p.accent_hover};
+        background-color: {file_btn_hover};
     }}
     QToolButton#ribbonBtn {{
         background: transparent;
         color: {p.text};
         border: 1px solid transparent;
         border-radius: 4px;
-        padding: 4px 6px;
+        padding: 3px 6px;
+        font-size: 11px;
     }}
     QToolButton#ribbonBtn:hover {{
         background-color: {p.hover};
         border-color: {p.border};
     }}
+    QToolButton#ribbonBtn:checked {{
+        background-color: {p.hover};
+        color: {p.accent};
+    }}
     QToolButton#ribbonBtn:pressed {{
         background-color: {p.pressed};
     }}
+    QToolButton#ribbonCollapseBtn {{
+        background: transparent;
+        color: {p.tab_strip_fg};
+        border: none;
+        border-radius: 4px;
+        padding: 3px 6px;
+    }}
+    QToolButton#ribbonCollapseBtn:hover {{
+        background-color: {tab_hover};
+    }}
     QLabel#groupCaption {{
+        background: transparent;
         color: {p.muted};
         font-size: 10px;
     }}
     QFrame#groupSeparator {{
         background-color: {p.border};
+    }}
+    QFrame#inspectorPane {{
+        background-color: {p.surface};
+        border-left: 1px solid {p.border};
+    }}
+    QLabel#inspectorTitle {{
+        background: transparent;
+        color: {p.text};
+        font-size: 12px;
+        font-weight: 700;
     }}
     QFrame#backstageRail {{
         background-color: {p.backstage_rail_bg};
@@ -190,10 +249,19 @@ def build_qss(theme: str) -> str:
     QTableWidget, QTreeWidget {{
         background-color: {p.surface};
         alternate-background-color: {p.surface_alt};
-        border: 1px solid {p.border};
+        border: none;
+        border-right: 1px solid {p.border};
         gridline-color: {p.border};
         selection-background-color: {p.hover};
         selection-color: {p.text};
+        outline: 0;
+    }}
+    QTableWidget::item {{
+        padding: 0px 6px;
+    }}
+    QTableWidget::item:selected {{
+        background-color: {p.hover};
+        color: {p.text};
     }}
     QHeaderView::section {{
         background-color: {p.surface_alt};
@@ -201,11 +269,20 @@ def build_qss(theme: str) -> str:
         border: none;
         border-right: 1px solid {p.border};
         border-bottom: 1px solid {p.border};
-        padding: 6px 8px;
+        padding: 0px 8px;
         font-weight: 600;
         font-size: 11px;
     }}
-    QLineEdit, QComboBox, QSpinBox, QTextEdit {{
+    QScrollArea {{
+        border: none;
+        background-color: {p.surface};
+    }}
+    QSplitter::handle {{
+        background-color: {p.border};
+        width: 1px;
+        height: 1px;
+    }}
+    QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit, QTimeEdit, QTextEdit {{
         background-color: {p.surface};
         color: {p.text};
         border: 1px solid {p.border};
@@ -239,5 +316,36 @@ def build_qss(theme: str) -> str:
         color: {p.muted};
         border-top: 1px solid {p.border};
         font-size: 11px;
+    }}
+    QStatusBar::item {{
+        border: none;
+    }}
+    QToolButton#statusViewBtn {{
+        background: transparent;
+        border: none;
+        border-radius: 3px;
+        padding: 3px 4px;
+    }}
+    QToolButton#statusViewBtn:hover {{
+        background-color: {p.hover};
+    }}
+    QToolButton#statusViewBtn:checked {{
+        background-color: {p.hover};
+    }}
+    QSlider::groove:horizontal {{
+        height: 4px;
+        background: {p.border};
+        border-radius: 2px;
+    }}
+    QSlider::sub-page:horizontal {{
+        background: {p.accent};
+        border-radius: 2px;
+    }}
+    QSlider::handle:horizontal {{
+        width: 12px;
+        height: 12px;
+        margin: -4px 0;
+        border-radius: 6px;
+        background: {p.accent};
     }}
     """
