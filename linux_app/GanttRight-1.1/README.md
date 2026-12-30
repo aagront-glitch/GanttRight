@@ -6,6 +6,7 @@ GanttRight is an original, clean-room desktop project management application for
 
 - No Microsoft code, icons, fonts, or trademarks are included, and no cloud sign-in, OneDrive, or telemetry connections exist.
 - The scheduling core is a **clean-room re-implementation** inspired by the documented behavior of the open-source [ProjectLibre](https://github.com/ProjectLibre/ProjectLibre) project. Please verify upstream CPAL/open-source licensing obligations when redistributing derived documentation or sample files.
+- The built-in pure-Python MPP14+ reader (`ganttcraft/io/mpp14.py`) adapts binary format layout and decoding rules from `mpp-reader-js` (LGPL-3.0) for native desktop parity with the web workbench.
 - Icons are generated procedurally via `QPainter` in `ganttcraft/ui/icons.py`.
 
 ## Quick Start (Recommended for Testing)
@@ -59,7 +60,7 @@ Output: `GanttRight-1.1.0-<arch>.AppImage` (plus staged `build/GanttRight.AppDir
 
 | Format | Import | Export | Notes |
 | --- | :---: | :---: | --- |
-| Microsoft Project `.mpp` | Yes | — | Tier 1: full Project 98–365 via optional `mpxj` + Java JRE (`pip install mpxj`). Tier 2: `olefile` OLE2/MPP version detection and protection checks. |
+| Microsoft Project `.mpp` | Yes | — | Built-in zero-Java MPP14+ reader (Project 2010–365, pure Python stdlib). Optional Tier 1: `mpxj` + Java JRE (`pip install mpxj`) for legacy Project 98–2007 `.mpp` files. |
 | MS Project XML (MSPDI 2007) | Yes | Yes | Preserves WBS, durations (`PT#H#M#S`), FS/SS/FF/SF links, lag/lead (tenths of min), constraints, deadlines, baselines `0–9`, holiday exceptions, resources, assignments. |
 | Legacy MPX | Yes | — | Text-delimited records `30` (project), `50` (resources), `70` (tasks/predecessors), `75` (assignments). |
 | CSV | — | Yes | Dynamically exports every exposable Task Sheet column that has values. |
@@ -76,6 +77,6 @@ Open **File → Options → Customize Ribbon** (or click the Quick Access Toolba
 
 ## Feature Parity & Roadmap
 
-- **Implemented in 1.1.0:** Two-tier `.mpp` import (`mpxj` + `olefile`), nested multi-level undo grouping (`CompoundCommand`) for complex resource leveling runs & Clear Leveling Delays, interactive searchable **Help Center (`F1`)** with live `.mpp` backend status and jump-back Undo History, plus everything from baselined 1.0 (WBS hierarchy & summary rollup, milestones, task modes, 8 constraint types, deadlines, FS/SS/FF/SF dependencies with lag/lead, calendars & holidays, resource contouring, priority-based leveling, Task Information inspector, File Settings, 10-slot baselines, custom-painted Gantt & Network Diagram, Backstage, KeyTips, and persistent ribbon customization).
+- **Implemented in 1.1.0:** Native zero-Java MPP14+ binary `.mpp` import (`ganttcraft/io/mpp14.py`, Project 2010–365) plus optional `mpxj` support for legacy Project 98–2007 files, nested multi-level undo grouping (`CompoundCommand`) for complex resource leveling runs & Clear Leveling Delays, interactive searchable **Help Center (`F1`)** with live `.mpp` backend status and jump-back Undo History, plus everything from baselined 1.0 (WBS hierarchy & summary rollup, milestones, task modes, 8 constraint types, deadlines, FS/SS/FF/SF dependencies with lag/lead, calendars & holidays, resource contouring, priority-based leveling, Task Information inspector, File Settings, 10-slot baselines, custom-painted Gantt & Network Diagram, Backstage, KeyTips, and persistent ribbon customization).
 - **Planned for 1.2 (`1.2.1`, `1.2.2`, ...):** Interactive drag-resizing of task bar duration edges and incremental custom columns/fields for tasks.
 - **Future backlog:** Printed multi-page Gantt pagination and earned-value (BCWS/BCWP/ACWP) S-curves.

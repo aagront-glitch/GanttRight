@@ -34,7 +34,7 @@ QUICK_START_ITEMS: List[Tuple[str, str, str, str]] = [
     ),
     (
         "Import .mpp, MS Project XML, or MPX",
-        "Open binary .mpp (Project 98–365 with MPXJ + Java), MSPDI 2007 .xml, or legacy .mpx files.",
+        "Open binary .mpp (Project 2010–365 natively, zero Java; Project 98–2007 with optional MPXJ), MSPDI 2007 .xml, or legacy .mpx files.",
         "Open File",
         "open",
     ),
@@ -270,9 +270,9 @@ class HelpDialog(QDialog):
         for heading, text in (
             (
                 "Microsoft Project Binary (.mpp) — Import",
-                "When MPXJ + Java JRE are installed (pip install mpxj), GanttRight converts any Project 98–365 "
-                ".mpp file through the MSPDI 2007 XML pipeline. Without MPXJ, olefile detects the MPP version "
-                "and checks for password protection.",
+                "Built-in pure-Python reader decodes MPP14+ (Project 2010–365) natively with zero Java or Node.js "
+                "required. When optional MPXJ + Java JRE are installed (pip install mpxj), GanttRight also converts "
+                "legacy Project 98–2007 .mpp files through the MSPDI 2007 XML pipeline.",
             ),
             (
                 "MS Project 2007 XML (mspdi_pj12.xsd) — Import / Export",
@@ -333,8 +333,8 @@ class HelpDialog(QDialog):
         for heading, text in (
             (
                 "GanttRight 1.1 (Latest Baselined Release)",
-                "Direct .mpp import (MPXJ + olefile), multi-level grouped undo for complex leveling runs, "
-                "and this interactive Help Center.",
+                "Direct binary .mpp import on both Web & Linux (native zero-Java MPP14+ reader + optional MPXJ for "
+                "Project 98–2007), multi-level grouped undo for complex leveling runs, and this interactive Help Center.",
             ),
             (
                 "GanttRight 1.0 (Previous Baselined Release)",

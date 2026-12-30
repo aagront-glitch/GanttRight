@@ -250,6 +250,500 @@ class TestIoAndConfig(unittest.TestCase):
                 project = import_mpp_file(mpp_path)
                 self.assertGreater(len(project.tasks), 0)
 
+    def test_native_mpp14_binary_import_without_java(self) -> None:
+        from ganttcraft.io.mpp import MppBackendStatus, MppImportError, import_mpp_file
+
+        mpp_bytes = _build_sample_mpp14()
+        with tempfile.TemporaryDirectory() as tmp:
+            mpp_path = Path(tmp) / "native_release.mpp"
+            mpp_path.write_bytes(mpp_bytes)
+
+            with patch(
+                "ganttcraft.io.mpp.get_mpp_backend_status",
+                return_value=MppBackendStatus(False, False, False, False),
+            ):
+                project = import_mpp_file(mpp_path)
+
+        self.assertEqual(project.title, "Native MPP14 Plan")
+        self.assertEqual(project.author, "Ada Lovelace")
+        self.assertEqual(project.company, "Analytical Engines")
+        self.assertEqual(project.start_date.strftime("%Y-%m-%d"), "2026-03-02")
+        self.assertEqual(project.minutes_per_day, 480)
+        self.assertEqual(len(project.tasks), 4)
+
+        summary = project.get_task(1)
+        t2 = project.get_task(2)
+        t3 = project.get_task(3)
+        ms = project.get_task(4)
+        assert summary and t2 and t3 and ms
+        self.assertTrue(summary.summary)
+        self.assertEqual(summary.name, "Release Phase")
+        self.assertEqual(t2.name, "Build Core")
+        self.assertEqual(t2.duration_minutes, 960)  # 2 days
+        self.assertEqual(t2.percent_complete, 50)
+        self.assertEqual(t2.priority, 600)
+        self.assertEqual(t2.constraint_type, ConstraintType.SNET)
+        self.assertIsNotNone(t2.constraint_date)
+        self.assertEqual(t2.constraint_date.strftime("%Y-%m-%d"), "2026-03-02")
+        self.assertEqual(t2.notes, "Ship native parser")
+        self.assertEqual(t2.outline_level, 1)
+
+        self.assertEqual(t3.name, "Verify Build")
+        self.assertEqual(t3.duration_minutes, 480)  # 1 day
+        self.assertEqual(len(t3.dependencies), 1)
+        self.assertEqual(t3.dependencies[0].predecessor_id, 2)
+        self.assertEqual(t3.dependencies[0].link_type, LinkType.FS)
+        self.assertEqual(t3.dependencies[0].lag_minutes, 480)  # 1 day lag
+
+        self.assertTrue(ms.milestone)
+        self.assertEqual(ms.duration_minutes, 0)
+        self.assertEqual(ms.dependencies[0].predecessor_id, 3)
+
+        # Resources and assignments
+        self.assertEqual(len(project.resources), 2)
+        r1 = project.get_resource(1)
+        r2 = project.get_resource(2)
+        assert r1 and r2
+        self.assertEqual(r1.name, "Grace Hopper")
+        self.assertEqual(r1.resource_type, ResourceType.WORK)
+        self.assertAlmostEqual(r1.max_units, 1.0)
+        self.assertAlmostEqual(r1.standard_rate, 125.0)
+        self.assertEqual(r1.email, "grace@example.org")
+        self.assertEqual(r2.name, "Cloud Budget")
+        self.assertEqual(r2.resource_type, ResourceType.COST)
+
+        self.assertEqual(len(project.assignments), 1)
+        self.assertEqual(project.assignments[0].task_id, 2)
+        self.assertEqual(project.assignments[0].resource_id, 1)
+        self.assertAlmostEqual(project.assignments[0].units, 0.5)
+
+        # Scheduler ran cleanly and computed early/late dates
+        self.assertIsNotNone(t2.early_start)
+        self.assertIsNotNone(t3.early_finish)
+        self.assertGreater(t3.early_start, t2.early_finish)
+
+        # Password-protected MPP14 raises clear error
+        pw_bytes = _build_sample_mpp14(password_protected=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            pw_path = Path(tmp) / "locked.mpp"
+            pw_path.write_bytes(pw_bytes)
+            with self.assertRaises(MppImportError) as ctx:
+                import_mpp_file(pw_path)
+            self.assertIn("password", str(ctx.exception).lower())
+
+        # Legacy MPP12 without MPXJ gives clear guidance mentioning MPP14+ and MPXJ
+        old_bytes = _build_sample_mpp14(format_identity="MSProject.MPP12")
+        with tempfile.TemporaryDirectory() as tmp:
+            old_path = Path(tmp) / "legacy.mpp"
+            old_path.write_bytes(old_bytes)
+            with patch(
+                "ganttcraft.io.mpp.get_mpp_backend_status",
+                return_value=MppBackendStatus(False, False, False, False),
+            ):
+                with self.assertRaises(MppImportError) as ctx:
+                    import_mpp_file(old_path)
+                self.assertIn("MPXJ", str(ctx.exception))
+                self.assertIn("MPP14", str(ctx.exception))
+
+
+# ---------------------------------------------------------------------------
+# Minimal CFBF (OLE2 v3) + MPP14 binary fixture builders for tests
+# ---------------------------------------------------------------------------
+
+
+def _pack_props(entries: list[tuple[int, bytes]]) -> bytes:
+    buf = bytearray(16)
+    for key, payload in entries:
+        buf += __import__("struct").pack("<III", len(payload), key, 0)
+        buf += payload
+        if len(payload) & 1:
+            buf += b"\x00"
+    return bytes(buf)
+
+
+def _pack_compobj(app: str, fmt: str, cls: str) -> bytes:
+    import struct
+
+    def s(val: str) -> bytes:
+        raw = val.encode("utf-8") + b"\x00"
+        return struct.pack("<I", len(raw)) + raw
+
+    return b"\x00" * 28 + s(app) + s(fmt) + s(cls)
+
+
+def _pack_compact_ts(year: int, month: int, day: int, hour: int = 9, minute: int = 0) -> bytes:
+    import datetime as dt
+    import struct
+
+    days = (dt.date(year, month, day) - dt.date(1983, 12, 31)).days
+    tenths = (hour * 60 + minute) * 10
+    return struct.pack("<HH", tenths, days)
+
+
+def _pack_fixed_meta(rows: list[tuple[int, bytes]]) -> bytes:
+    import struct
+
+    buf = bytearray(struct.pack("<IIII", 0xFADFADBA, 0, len(rows), 0))
+    for offset, row in rows:
+        r = bytearray(row)
+        struct.pack_into("<I", r, 4, offset)
+        buf += r
+    return bytes(buf)
+
+
+def _pack_var_meta_and_data(items: list[tuple[int, int, bytes]]) -> tuple[bytes, bytes]:
+    import struct
+
+    meta = bytearray(struct.pack("<IIIIII", 0xFADFADBA, 0, len(items), 0, 0, 0))
+    data = bytearray()
+    for owner, key, payload in items:
+        off = len(data)
+        data += struct.pack("<I", len(payload)) + payload
+        meta += struct.pack("<IIHH", owner, off, key, 0)
+    struct.pack_into("<I", meta, 20, len(data))
+    return bytes(meta), bytes(data)
+
+
+def _build_sample_mpp14(
+    *,
+    password_protected: bool = False,
+    format_identity: str = "MSProject.MPP14",
+) -> bytes:
+    import struct
+
+    def utf16z(text: str) -> bytes:
+        return text.encode("utf-16le") + b"\x00\x00"
+
+    compobj = _pack_compobj("Microsoft.Project 14.0", format_identity, "MSProject.Project.9")
+
+    root_entries = [(893_386_752, struct.pack("<h", 1 if password_protected else 0))]
+    if password_protected:
+        root_entries.append((893_386_756, b"\x01\x02\x03\x04"))
+    props14 = _pack_props(root_entries)
+
+    proj_props = _pack_props(
+        [
+            (37_748_744, utf16z("Native MPP14 Plan")),
+            (37_748_748, utf16z("Ada Lovelace")),
+            (37_748_736, utf16z("Analytical Engines")),
+            (37_748_738, _pack_compact_ts(2026, 3, 2, 9, 0)),
+            (37_748_765, struct.pack("<i", 480)),
+        ]
+    )
+
+    # Tasks: 3 admin rows + 4 real tasks (fallback field map offsets)
+    task_fixed = bytearray()
+    task_meta_rows: list[tuple[int, bytes]] = []
+    task_sec = bytearray()
+    task_sec_rows: list[tuple[int, bytes]] = []
+    task_var_items: list[tuple[int, int, bytes]] = []
+
+    def add_null_admin() -> None:
+        off = len(task_fixed)
+        task_fixed.extend(b"\x00" * 16)
+        task_meta_rows.append((off, bytes(47)))
+        soff = len(task_sec)
+        task_sec.extend(b"\x00" * 24)
+        task_sec_rows.append((soff, bytes(92)))
+
+    for _ in range(3):
+        add_null_admin()
+
+    def add_task(
+        uid: int,
+        display_id: int,
+        parent: int,
+        outline: int,
+        name: str,
+        wbs: str,
+        dur_tenths: int,
+        *,
+        pct: int = 0,
+        prio: int = 500,
+        ctype: int = 0,
+        cdate: bytes | None = None,
+        milestone: bool = False,
+        notes: str = "",
+    ) -> None:
+        rec = bytearray(160)
+        struct.pack_into("<i", rec, 0, uid)
+        struct.pack_into("<i", rec, 4, display_id)
+        struct.pack_into("<i", rec, 36, parent)
+        struct.pack_into("<h", rec, 40, outline)
+        struct.pack_into("<i", rec, 42, dur_tenths)
+        struct.pack_into("<h", rec, 46, 7)  # days
+        struct.pack_into("<h", rec, 56, ctype)
+        if cdate:
+            rec[80:84] = cdate
+        struct.pack_into("<h", rec, 88, prio)
+        struct.pack_into("<h", rec, 90, pct)
+        struct.pack_into("<h", rec, 94, 1)  # fixed_duration
+        off = len(task_fixed)
+        task_fixed.extend(rec)
+
+        mrow = bytearray(47)
+        if milestone:
+            mrow[8] = 0x20
+        task_meta_rows.append((off, bytes(mrow)))
+
+        srec = bytearray(64)
+        struct.pack_into("<II", srec, 16, display_id, 0)
+        soff = len(task_sec)
+        task_sec.extend(srec)
+        task_sec_rows.append((soff, bytes(92)))
+
+        task_var_items.append((uid, 14, utf16z(name)))
+        task_var_items.append((uid, 16, utf16z(wbs)))
+        if notes:
+            task_var_items.append((uid, 15, notes.encode("cp1252")))
+
+    add_task(1, 1, 0, 1, "Release Phase", "1", 14400)
+    add_task(
+        2,
+        2,
+        1,
+        2,
+        "Build Core",
+        "1.1",
+        9600,
+        pct=50,
+        prio=600,
+        ctype=4,  # SNET
+        cdate=_pack_compact_ts(2026, 3, 2, 9, 0),
+        notes=r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}Ship native parser\par}",
+    )
+    add_task(3, 3, 1, 2, "Verify Build", "1.2", 4800)
+    add_task(4, 4, 1, 2, "Ship Gate", "1.3", 0, milestone=True)
+    t_var_meta, t_var_data = _pack_var_meta_and_data(task_var_items)
+
+    # Relations (v14 layout: lag at +16, unit at +14)
+    rel_data = bytearray()
+    rel_meta_rows: list[tuple[int, bytes]] = []
+    for rid, pred, succ, kind, lag_tenths in [
+        (1, 2, 3, 1, 4800),  # FS + 1 day
+        (2, 3, 4, 1, 0),     # FS + 0
+    ]:
+        off = len(rel_data)
+        rel_data.extend(struct.pack("<iiiHhi", rid, pred, succ, kind, 7, lag_tenths))
+        rel_meta_rows.append((off, bytes(10)))
+
+    # Resources (v14: work bit primary_meta[9] & 0x02; cost bit secondary_meta[8] & 0x10)
+    rsc_fixed = bytearray()
+    rsc_meta_rows: list[tuple[int, bytes]] = []
+    rsc_sec = bytearray()
+    rsc_sec_rows: list[tuple[int, bytes]] = []
+    rsc_var_items: list[tuple[int, int, bytes]] = []
+
+    def add_rsc(uid: int, name: str, is_work: bool, is_cost: bool, max_units: float, rate: float, email: str = "") -> None:
+        rec = bytearray(96)
+        struct.pack_into("<ii", rec, 0, uid, uid)
+        struct.pack_into("<hh", rec, 8, 2, 2)  # hours
+        struct.pack_into("<d", rec, 28, rate)
+        struct.pack_into("<d", rec, 44, max_units * 10_000.0)
+        off = len(rsc_fixed)
+        rsc_fixed.extend(rec)
+        mrow = bytearray(37)
+        if is_work:
+            mrow[9] = 0x02
+        rsc_meta_rows.append((off, bytes(mrow)))
+
+        soff = len(rsc_sec)
+        rsc_sec.extend(bytes(24))
+        smrow = bytearray(50)
+        if is_cost:
+            smrow[8] = 0x10
+        rsc_sec_rows.append((soff, bytes(smrow)))
+
+        rsc_var_items.append((uid, 1, utf16z(name)))
+        if email:
+            rsc_var_items.append((uid, 35, utf16z(email)))
+
+    add_rsc(1, "Grace Hopper", True, False, 1.0, 125.0, "grace@example.org")
+    add_rsc(2, "Cloud Budget", False, True, 1.0, 0.0)
+    r_var_meta, r_var_data = _pack_var_meta_and_data(rsc_var_items)
+
+    # Assignment: task 2 -> resource 1 at 50%
+    assn_rec = bytearray(110)
+    struct.pack_into("<iii", assn_rec, 0, 1, 2, 1)
+    struct.pack_into("<d", assn_rec, 46, 5000.0)  # 50%
+    struct.pack_into("<d", assn_rec, 54, 480_000.0)  # 8h
+    a_meta = _pack_fixed_meta([(0, bytes(34))])
+    a_var_meta, a_var_data = _pack_var_meta_and_data([(1, 1, b"\x00")])
+
+    tree = {
+        "\x01CompObj": compobj,
+        "Props14": props14,
+        "   114": {
+            "Props": proj_props,
+            "TBkndTask": {
+                "FixedMeta": _pack_fixed_meta(task_meta_rows),
+                "FixedData": bytes(task_fixed),
+                "Fixed2Meta": _pack_fixed_meta(task_sec_rows),
+                "Fixed2Data": bytes(task_sec),
+                "VarMeta": t_var_meta,
+                "Var2Data": t_var_data,
+            },
+            "TBkndCons": {
+                "FixedMeta": _pack_fixed_meta(rel_meta_rows),
+                "FixedData": bytes(rel_data),
+            },
+            "TBkndRsc": {
+                "FixedMeta": _pack_fixed_meta(rsc_meta_rows),
+                "FixedData": bytes(rsc_fixed),
+                "Fixed2Meta": _pack_fixed_meta(rsc_sec_rows),
+                "Fixed2Data": bytes(rsc_sec),
+                "VarMeta": r_var_meta,
+                "Var2Data": r_var_data,
+            },
+            "TBkndAssn": {
+                "FixedMeta": a_meta,
+                "FixedData": bytes(assn_rec),
+                "VarMeta": a_var_meta,
+                "Var2Data": a_var_data,
+            },
+        },
+    }
+    return _build_cfb_v3(tree)
+
+
+def _build_cfb_v3(tree: dict) -> bytes:
+    """Minimal CFBF/OLE2 v3 writer producing valid BST directory trees & mini-streams."""
+    import struct
+
+    SEC = 512
+    MINI = 64
+    CUTOFF = 4096
+    END = 0xFFFFFFFE
+    FREE = 0xFFFFFFFF
+    FAT_MARK = 0xFFFFFFFD
+
+    def cmp_key(name: str) -> tuple[int, str]:
+        return (len(name), name.upper())
+
+    entries: list[dict] = [
+        {"name": "Root Entry", "type": 5, "left": FREE, "right": FREE, "child": FREE, "start": 0, "size": 0, "data": b""}
+    ]
+
+    def build_bst(ids: list[int]) -> int:
+        if not ids:
+            return FREE
+        ids = sorted(ids, key=lambda i: cmp_key(entries[i]["name"]))
+        mid = len(ids) // 2
+        nid = ids[mid]
+        entries[nid]["left"] = build_bst(ids[:mid])
+        entries[nid]["right"] = build_bst(ids[mid + 1 :])
+        return nid
+
+    def add_node(node: dict) -> int:
+        child_ids: list[int] = []
+        for name, val in node.items():
+            if isinstance(val, dict):
+                idx = len(entries)
+                entries.append(
+                    {"name": name, "type": 1, "left": FREE, "right": FREE, "child": FREE, "start": 0, "size": 0, "data": b""}
+                )
+                entries[idx]["child"] = add_node(val)
+            else:
+                idx = len(entries)
+                entries.append(
+                    {"name": name, "type": 2, "left": FREE, "right": FREE, "child": FREE, "start": 0, "size": len(val), "data": val}
+                )
+            child_ids.append(idx)
+        return build_bst(child_ids)
+
+    entries[0]["child"] = add_node(tree)
+
+    sectors: list[bytes] = []
+    fat: list[int] = []
+
+    def alloc_stream(raw: bytes) -> tuple[int, int]:
+        if not raw:
+            return END, 0
+        start = len(sectors)
+        chunks = [raw[i : i + SEC] for i in range(0, len(raw), SEC)]
+        for i, ch in enumerate(chunks):
+            sectors.append(ch.ljust(SEC, b"\x00"))
+            fat.append(start + i + 1 if i + 1 < len(chunks) else END)
+        return start, len(raw)
+
+    mini_stream = bytearray()
+    mini_fat: list[int] = []
+    for e in entries[1:]:
+        if e["type"] != 2 or e["size"] == 0:
+            e["start"] = END if e["type"] == 2 else 0
+            continue
+        if e["size"] < CUTOFF:
+            mstart = len(mini_fat)
+            mchunks = [e["data"][i : i + MINI] for i in range(0, e["size"], MINI)]
+            for i, ch in enumerate(mchunks):
+                mini_stream.extend(ch.ljust(MINI, b"\x00"))
+                mini_fat.append(mstart + i + 1 if i + 1 < len(mchunks) else END)
+            e["start"] = mstart
+        else:
+            start, _ = alloc_stream(e["data"])
+            e["start"] = start
+
+    if mini_stream:
+        ms_start, ms_size = alloc_stream(bytes(mini_stream))
+        entries[0]["start"] = ms_start
+        entries[0]["size"] = ms_size
+    else:
+        entries[0]["start"] = END
+        entries[0]["size"] = 0
+
+    mf_start = END
+    mf_count = 0
+    if mini_fat:
+        mf_raw = struct.pack(f"<{len(mini_fat)}I", *mini_fat)
+        mf_start, _ = alloc_stream(mf_raw)
+        mf_count = (len(mf_raw) + SEC - 1) // SEC
+
+    # Pack directory
+    while len(entries) % 4 != 0:
+        entries.append({"name": "", "type": 0, "left": FREE, "right": FREE, "child": FREE, "start": 0, "size": 0})
+    dir_raw = bytearray()
+    for e in entries:
+        item = bytearray(128)
+        if e["type"] != 0:
+            nb = e["name"].encode("utf-16le") + b"\x00\x00"
+            item[: len(nb)] = nb
+            struct.pack_into("<H", item, 64, len(nb))
+        item[66] = e["type"]
+        item[67] = 1  # black
+        struct.pack_into("<III", item, 68, e["left"], e["right"], e["child"])
+        struct.pack_into("<II", item, 116, e["start"], e["size"])
+        dir_raw.extend(item)
+    dir_start, _ = alloc_stream(bytes(dir_raw))
+
+    # Allocate FAT sectors (supports up to 109 FAT sectors easily)
+    fat_sectors: list[int] = []
+    while True:
+        needed = (len(fat) + len(fat_sectors) + 127) // 128
+        if needed == len(fat_sectors):
+            break
+        while len(fat_sectors) < needed:
+            idx = len(sectors)
+            sectors.append(b"\x00" * SEC)
+            fat.append(FAT_MARK)
+            fat_sectors.append(idx)
+    while len(fat) % 128 != 0:
+        fat.append(FREE)
+    for i, fsec in enumerate(fat_sectors):
+        sectors[fsec] = struct.pack("<128I", *fat[i * 128 : (i + 1) * 128])
+
+    header = bytearray(SEC)
+    header[:8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    struct.pack_into("<HHHHH", header, 24, 0x003E, 3, 0xFFFE, 9, 6)
+    struct.pack_into("<I", header, 44, len(fat_sectors))
+    struct.pack_into("<I", header, 48, dir_start)
+    struct.pack_into("<I", header, 56, CUTOFF)
+    struct.pack_into("<II", header, 60, mf_start, mf_count)
+    struct.pack_into("<II", header, 68, END, 0)
+    difat = fat_sectors + [FREE] * (109 - len(fat_sectors))
+    struct.pack_into("<109I", header, 76, *difat)
+
+    return bytes(header) + b"".join(sectors)
+
 
 if __name__ == "__main__":
     unittest.main()

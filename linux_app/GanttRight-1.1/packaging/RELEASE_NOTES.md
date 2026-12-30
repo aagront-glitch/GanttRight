@@ -1,10 +1,10 @@
 # GanttRight 1.1.0 — Linux Release Notes (Baselined)
 
 ## Highlights (New in 1.1.0)
-- **Direct `.mpp` Import (`ganttcraft/io/mpp.py`):**
+- **Direct `.mpp` Import (`ganttcraft/io/mpp.py` & `ganttcraft/io/mpp14.py`):**
   - Added `*.mpp` to **File → Open** (`Ctrl+O`) and recent files.
-  - **Tier 1 (Full Project 98–365):** Automatically uses `mpxj` + `jpype1` + local Java JRE (`pip install mpxj`) to convert binary `.mpp` files through GanttRight's strict MSPDI 2007 XML importer.
-  - **Tier 2 (No-Java inspection):** Uses `olefile` (included in `requirements.txt`) to validate OLE2 compound files, detect MPP8/9/12/14 versions, flag protected files, and display clear setup guidance.
+  - **Built-in MPP14+ Reader (Zero Java / Zero Node):** Pure-Python stdlib CFBF + MPP14+ parser decodes Microsoft Project 2010–365 `.mpp` files natively on Linux (project metadata, WBS hierarchy, tasks, durations, milestones, % complete, priorities, constraints, deadlines, RTF-stripped notes, dependencies with lag/lead, resources, and assignments) with zero external runtime dependencies.
+  - **Optional Tier 1 (Legacy Project 98–2007):** Automatically uses `mpxj` + `jpype1` + local Java JRE (`pip install mpxj`) when installed for full Project 98–365 conversion through GanttRight's strict MSPDI 2007 XML importer.
 - **Multi-Level Undo Grouping (`ganttcraft/core/commands.py`):**
   - Added `CompoundCommand`, nested `begin_group()` / `end_group()` / `cancel_group()` / `group()` context manager, `undo_steps()`, and live history inspection.
   - Complex multi-iteration **Resource Leveling** runs and **Clear Leveling Delays** are now grouped atomically so a single `Ctrl+Z` reverses the entire run cleanly.

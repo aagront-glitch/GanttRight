@@ -4,10 +4,9 @@ Tier 1 (Full Project 98–365 coverage): Uses ``mpxj`` (via ``jpype1`` + local J
 to convert any MPP8/MPP9/MPP12/MPP14 file into MSPDI XML and passes it directly into
 :func:`ganttcraft.io.xml_msp.import_msp_xml`.
 
-Tier 2 (No-Java inspection & MPP14+ fallback): Uses ``olefile`` (MIT/BSD-style pure
-Python) to validate OLE2 Compound File Binary structure, detect the MPP version, flag
-password-protected files clearly, and give actionable guidance when a legacy binary
-format requires MPXJ.
+Tier 2 (Built-in zero-dependency MPP14+ reader): Uses :mod:`ganttcraft.io.mpp14`
+(pure Python stdlib — no Java, no Node.js, no ``olefile`` required) to decode
+Project 2010–365 binary ``.mpp`` files directly into a GanttRight :class:`Project`.
 """
 
 from __future__ import annotations
@@ -20,6 +19,12 @@ import tempfile
 from typing import Dict, Optional
 
 from ..core.models import Project
+from .mpp14 import (
+    Mpp14Error,
+    Mpp14PasswordError,
+    Mpp14UnsupportedFormatError,
+    import_mpp14_bytes,
+)
 from .xml_msp import import_msp_xml
 
 OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -44,6 +49,7 @@ class MppBackendStatus:
     jpype_installed: bool
     java_available: bool
     olefile_installed: bool
+    builtin_mpp14_ready: bool = True
 
     @property
     def full_mpp_ready(self) -> bool:
@@ -51,16 +57,13 @@ class MppBackendStatus:
 
     def summary(self) -> str:
         if self.full_mpp_ready:
-            return "Full .mpp support ready (MPXJ + Java detected: Project 98–365)."
-        if self.olefile_installed:
             return (
-                "OLE2/MPP14 detector ready (olefile installed). "
-                "For full binary .mpp import (Project 98–365), install MPXJ and a Java JRE: "
-                "pip install mpxj"
+                "Full .mpp support ready (MPXJ + Java for Project 98–365, "
+                "plus built-in MPP14+ reader for Project 2010–365)."
             )
         return (
-            "No .mpp backend installed yet. Install olefile (included in requirements.txt) "
-            "or for full Project 98–365 .mpp import install a Java JRE and run: pip install mpxj"
+            "Built-in MPP14+ reader ready (Project 2010–365, no Java or Node.js required). "
+            "Optional: install MPXJ + Java JRE (pip install mpxj) for legacy Project 98–2007 .mpp files."
         )
 
 
@@ -70,6 +73,7 @@ def get_mpp_backend_status() -> MppBackendStatus:
         jpype_installed=importlib.util.find_spec("jpype") is not None,
         java_available=shutil.which("java") is not None,
         olefile_installed=importlib.util.find_spec("olefile") is not None,
+        builtin_mpp14_ready=True,
     )
 
 
@@ -138,9 +142,9 @@ def _inspect_with_olefile(path: Path) -> tuple[str, bool]:
 def import_mpp_file(path: Path | str) -> Project:
     """Import a Microsoft Project binary ``.mpp`` file into a GanttRight :class:`Project`.
 
-    Prefers MPXJ (when ``mpxj`` + ``jpype1`` + Java are available) for complete lossless
-    conversion of Project 98–365 files through the MSPDI 2007 XML importer. Falls back to
-    ``olefile`` inspection with clear guidance when MPXJ is not installed.
+    Uses MPXJ (when ``mpxj`` + ``jpype1`` + Java are available) for complete Project 98–365
+    conversion through the MSPDI 2007 XML importer, and otherwise decodes MPP14+
+    (Project 2010–365) files natively via the built-in zero-dependency Python reader.
     """
     target = Path(path)
     if not target.exists():
@@ -166,14 +170,30 @@ def import_mpp_file(path: Path | str) -> Project:
             project.title = target.stem
         return project
 
+    # Tier 2: built-in pure-Python MPP14+ reader (no Java / Node.js / olefile required)
+    native_error: Optional[str] = None
+    try:
+        return import_mpp14_bytes(raw, fallback_title=target.stem)
+    except Mpp14PasswordError as exc:
+        raise MppImportError(str(exc)) from exc
+    except Mpp14UnsupportedFormatError as exc:
+        native_error = str(exc)
+    except Mpp14Error as exc:
+        native_error = str(exc)
+
     if status.olefile_installed:
-        detected, has_tasks = _inspect_with_olefile(target)
-        if not has_tasks:
-            raise MppImportError(
-                f"Detected {detected} in '{target.name}', but no task table was found "
-                "(the file may be password-protected, encrypted, or corrupted). "
-                "Export it as MS Project XML (.xml) or install MPXJ + Java to inspect further."
-            )
+        try:
+            detected, has_tasks = _inspect_with_olefile(target)
+            if not has_tasks:
+                raise MppImportError(
+                    f"Detected {detected} in '{target.name}', but no task table was found "
+                    "(the file may be password-protected, encrypted, or corrupted). "
+                    "Export it as MS Project XML (.xml) or install MPXJ + Java to inspect further."
+                )
+        except MppImportError:
+            raise
+        except Exception:
+            pass
 
     missing = []
     if not status.mpxj_installed or not status.jpype_installed:
@@ -181,8 +201,14 @@ def import_mpp_file(path: Path | str) -> Project:
     if not status.java_available:
         missing.append("Java JRE (e.g. sudo apt install default-jre-headless)")
     fix_hint = " and ".join(missing) or "pip install mpxj"
+    detail = f" ({native_error})" if native_error else ""
+    if "MPP14" in detected:
+        raise MppImportError(
+            f"Could not decode {detected} in '{target.name}' with the built-in reader{detail}. "
+            f"You can export it as MS Project XML (.xml) or install MPXJ ({fix_hint})."
+        )
     raise MppImportError(
-        f"Detected {detected} in '{target.name}'. Direct binary .mpp import on Linux "
-        f"requires MPXJ ({fix_hint}). You can also open this file in the GanttRight web "
-        "workbench (MPP14+ / Project 2010–365) or export it as MS Project XML (.xml)."
+        f"Detected {detected} in '{target.name}'. The built-in reader supports MPP14+ "
+        f"(Project 2010–365) natively; older Project 98–2007 .mpp files require MPXJ ({fix_hint}) "
+        "or exporting as MS Project XML (.xml)."
     )

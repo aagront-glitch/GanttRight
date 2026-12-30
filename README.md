@@ -10,7 +10,7 @@ GanttRight is a clean-room project management and CPM scheduling application del
 
 - **Direct Microsoft Project `.mpp` Import:**
   - **Web Workbench:** Client-side binary `.mpp` import for **MPP14+ (Project 2010–365)** via `mpp-reader-js` under **File → Open** (tasks, hierarchy, durations, % complete, priorities, constraints, deadlines, dependencies with lag/lead, resources, assignments, and notes).
-  - **Linux Desktop (`ganttcraft/io/mpp.py`):** Added `*.mpp` to **File → Open** (`Ctrl+O`) and recent files with a two-tier backend: full **Project 98–365** conversion via optional `mpxj` + Java JRE (`pip install mpxj`), plus `olefile` OLE2/MPP version detection and password-protection checks.
+  - **Linux Desktop (`ganttcraft/io/mpp.py`, `ganttcraft/io/mpp14.py`):** Native pure-Python **MPP14+ (Project 2010–365)** binary `.mpp` import in **File → Open** (`Ctrl+O`) with **zero Java, Node.js, or extra dependencies required** (tasks, hierarchy, durations, milestones, % complete, priorities, constraints, deadlines, dependencies with lag/lead, resources, assignments, and plain-text notes). Optional `mpxj` + Java JRE (`pip install mpxj`) adds full legacy **Project 98–2007** support.
 - **Multi-Level Undo Grouping for Complex Leveling Runs:**
   - Every delay shift applied during a multi-iteration **Resource Leveling** run (and **Clear Leveling Delays**) is wrapped in a single `CompoundCommand`. A single `Ctrl+Z` cleanly reverses the entire leveling run, and `Ctrl+Y` reapplies it.
   - Linux `CommandStack` now supports nested `begin_group()` / `end_group()` / `cancel_group()` / `group()` context managers and `undo_steps()`.
@@ -49,7 +49,7 @@ Every release zip excludes `.zip` files so neither GitHub nor in-app downloads e
 
 | Format | Import | Export | Details |
 | --- | :---: | :---: | --- |
-| **Microsoft Project (`.mpp`)** | Yes | — | **Web:** MPP14+ (Project 2010–365) via `mpp-reader-js`. **Linux:** Project 98–365 via optional `mpxj` + Java JRE, plus `olefile` detection. |
+| **Microsoft Project (`.mpp`)** | Yes | — | **Web:** MPP14+ (Project 2010–365) via `mpp-reader-js`. **Linux:** Native zero-Java MPP14+ reader (Project 2010–365, pure Python stdlib) + optional `mpxj` & Java JRE for Project 98–2007. |
 | **MS Project XML (`mspdi_pj12.xsd`)** | Yes | Yes | MS Project 2007 XML schema (`SaveVersion=12`, strict element order, `UID 0` project notes, ISO-8601 durations, tenths-of-minute lag/slack, numeric MSPDI enums, baselines `0–9`, holiday exceptions). |
 | **Legacy MPX (`.mpx`)** | Yes *(Linux)* | — | Text-delimited records `30` (project), `50` (resources), `70` (tasks/predecessors), and `75` (assignments). |
 | **CSV (`.csv`)** | — | Yes | Dynamically exports every exposable Task Sheet column containing values (RFC-4180 escaped, honoring configured duration units). |
@@ -69,9 +69,9 @@ GanttRight/
 │                                       #   linuxBundle.ts (pinned to GanttRight-1.1)
 ├── linux_app/                          # Linux desktop releases (organized by version)
 │   ├── GanttRight-1.1/                 # LATEST BASELINED RELEASE (v1.1.0, Python + PyQt6)
-│   │   ├── ganttcraft/                 # core/, io/ (incl. mpp.py), ui/ (incl. help_dialog.py)
+│   │   ├── ganttcraft/                 # core/, io/ (incl. mpp.py, mpp14.py), ui/ (incl. help_dialog.py)
 │   │   ├── packaging/                  # AppImage builder, .desktop, AppStream XML, release notes
-│   │   ├── tests/                      # 17 unit & regression tests (test_scheduler.py, test_io_and_config.py)
+│   │   ├── tests/                      # 18 unit & regression tests (test_scheduler.py, test_io_and_config.py)
 │   │   ├── run.sh                      # One-command virtualenv setup & launcher
 │   │   ├── README.md                   # Linux v1.1.0 documentation
 │   │   ├── README.txt                  # Plain-text copy of v1.1.0 README.md
@@ -172,4 +172,5 @@ The build script runs the test suite, packages a PyInstaller `--onedir` bundle, 
 
 - Contains no Microsoft code, icons, fonts, trademarks, cloud sign-in, OneDrive integration, or telemetry.
 - The scheduling engine is a **clean-room re-implementation** inspired by the documented behavior of [ProjectLibre](https://github.com/ProjectLibre/ProjectLibre).
+- Native desktop MPP14+ parsing (`linux_app/GanttRight-1.1/ganttcraft/io/mpp14.py`) adapts binary layout rules from `mpp-reader-js` (LGPL-3.0).
 - Desktop icons are procedurally generated with `QPainter` in `linux_app/GanttRight-1.1/ganttcraft/ui/icons.py`; web icons use `lucide-react`.

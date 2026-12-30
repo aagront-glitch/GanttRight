@@ -136,8 +136,8 @@ const FORMAT_ROWS: { fmt: string; io: string; notes: string; keywords: string }[
   {
     fmt: 'Microsoft Project (.mpp)',
     io: 'Import',
-    notes: 'Web workbench imports MPP14+ (Project 2010–365) client-side via mpp-reader-js. Linux desktop supports Project 98–365 when MPXJ + Java are installed, plus olefile inspection.',
-    keywords: 'mpp microsoft project binary import mpxj olefile 2010 365',
+    notes: 'Web workbench imports MPP14+ (Project 2010–365) client-side via mpp-reader-js. Linux desktop includes a built-in zero-Java MPP14+ reader plus optional MPXJ + Java for Project 98–2007.',
+    keywords: 'mpp microsoft project binary import mpxj zero java 2010 365',
   },
   {
     fmt: 'MS Project XML (mspdi_pj12.xsd)',
@@ -554,7 +554,7 @@ export function HelpPanel({
                     GanttRight 1.1 (Latest Baselined Release)
                   </div>
                   <p className="text-xs" style={{ color: tokens.muted }}>
-                    Direct binary `.mpp` import (MPP14+ in-browser via mpp-reader-js; MPXJ + olefile on Linux), multi-level grouped undo for complex leveling runs, and this interactive Help Center.
+                    Direct binary `.mpp` import on Web &amp; Linux (MPP14+ zero-Java native reader + optional MPXJ for Project 98–2007), multi-level grouped undo for complex leveling runs, and this interactive Help Center.
                   </p>
                 </div>
                 <div
