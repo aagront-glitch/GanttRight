@@ -75,6 +75,7 @@ class MainWindow(QMainWindow):
         self.project: Project = create_sample_project()
         self.commands = CommandStack()
         self.current_file: Optional[Path] = None
+        self.last_saved_at: Optional[datetime] = None
         self.selected_task_id: Optional[int] = self.project.tasks[0].id if self.project.tasks else None
         self._updating_table = False
 
@@ -173,6 +174,11 @@ class MainWindow(QMainWindow):
         self.backstage = BackstageView()
         self.backstage.close_requested.connect(lambda: self.root_stack.setCurrentIndex(0))
         self.backstage.action_triggered.connect(self.handle_command)
+        self.backstage.open_recent_requested.connect(self._open_recent_file)
+        self.backstage.project_title_changed.connect(self._rename_project)
+        self.backstage.update_save_info(
+            self.project.title, self.current_file, self.last_saved_at, self.config.recent_files
+        )
         self.root_stack.addWidget(self.backstage)
 
         # Status bar with zoom slider
@@ -587,6 +593,36 @@ class MainWindow(QMainWindow):
             save_config(self.config)
             self._apply_theme()
 
+    def _rename_project(self, new_title: str) -> None:
+        self.project.title = new_title
+        self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
+
+    def _record_recent(self, path: Path) -> None:
+        sp = str(path)
+        rec = [sp] + [p for p in self.config.recent_files if p != sp]
+        self.config.recent_files = rec[:10]
+        save_config(self.config)
+
+    def _open_recent_file(self, path_str: str) -> None:
+        target = Path(path_str)
+        if not target.exists():
+            self.status_selection.setText(f"File not found: {path_str}")
+            return
+        self._load_project_path(target)
+
+    def _load_project_path(self, target: Path) -> None:
+        text = target.read_text(encoding="utf-8", errors="replace")
+        self.project = import_mpx_text(text) if target.suffix.lower() == ".mpx" else import_msp_xml(text)
+        self.current_file = target
+        self._record_recent(target)
+        self.commands.clear()
+        self.root_stack.setCurrentIndex(0)
+        self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
+        self.backstage.update_save_info(
+            self.project.title, self.current_file, self.last_saved_at, self.config.recent_files
+        )
+        self.refresh_all()
+
     def _open_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -596,13 +632,7 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-        self.project = import_mpx_text(text) if path.lower().endswith(".mpx") else import_msp_xml(text)
-        self.current_file = Path(path)
-        self.commands.clear()
-        self.root_stack.setCurrentIndex(0)
-        self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
-        self.refresh_all()
+        self._load_project_path(Path(path))
 
     def _save_xml(self, force_dialog: bool = False) -> None:
         target = self.current_file
@@ -613,6 +643,11 @@ class MainWindow(QMainWindow):
             target = Path(chosen)
         target.write_text(export_msp_xml(self.project), encoding="utf-8")
         self.current_file = target
+        self.last_saved_at = datetime.now()
+        self._record_recent(target)
+        self.backstage.update_save_info(
+            self.project.title, self.current_file, self.last_saved_at, self.config.recent_files
+        )
         self.status_selection.setText(f"Saved {target.name}")
 
     def _export_csv(self) -> None:

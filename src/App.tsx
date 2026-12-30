@@ -37,6 +37,24 @@ import {
 } from './ganttcraft/types';
 
 const SETTINGS_KEY = 'ganttcraft.settings.v1';
+const PROJECT_SAVE_KEY = 'ganttcraft.savedProject.v1';
+
+interface SavedProjectBundle {
+  savedAt: string;
+  project: ProjectData;
+}
+
+function loadSavedProjectBundle(): SavedProjectBundle | null {
+  try {
+    const raw = localStorage.getItem(PROJECT_SAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedProjectBundle;
+    if (!parsed?.project?.tasks) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 interface ReversibleCommand {
   label: string;
@@ -128,7 +146,12 @@ function triggerDownload(filename: string, content: string, mime: string) {
 
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
-  const [project, setProject] = useState<ProjectData>(() => createSampleProjectData());
+  const [project, setProject] = useState<ProjectData>(
+    () => loadSavedProjectBundle()?.project ?? createSampleProjectData()
+  );
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(
+    () => loadSavedProjectBundle()?.savedAt ?? null
+  );
   const [activeView, setActiveView] = useState<ViewId>('gantt');
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(6);
   const [backstageSection, setBackstageSection] = useState<string | null>(null);
@@ -361,19 +384,80 @@ export default function App() {
     notify('Resource assigned');
   };
 
-  const handleExportXml = () => {
+  const handleSaveLocal = (customTitle?: string) => {
+    const title = customTitle?.trim() || project.title;
+    const nextProject: ProjectData = { ...scheduled.project, title };
+    const savedAt = new Date().toISOString();
+    try {
+      const payload: SavedProjectBundle = { savedAt, project: nextProject };
+      localStorage.setItem(PROJECT_SAVE_KEY, JSON.stringify(payload));
+      setProject(nextProject);
+      setLastSavedAt(savedAt);
+      notify(`Saved '${title}' locally`);
+    } catch {
+      notify('Could not save to browser storage');
+    }
+  };
+
+  const handleRestoreLocal = () => {
+    const bundle = loadSavedProjectBundle();
+    if (!bundle) {
+      notify('No saved browser project found');
+      return;
+    }
+    undoStack.current = [];
+    redoStack.current = [];
+    setProject(scheduleProject(bundle.project, settings.fileSettings.workingTime.hoursPerDay).project);
+    setLastSavedAt(bundle.savedAt);
+    notify(`Restored '${bundle.project.title}'`);
+  };
+
+  const handleSaveJson = (customTitle?: string) => {
+    const title = customTitle?.trim() || project.title;
+    const nextProject: ProjectData = { ...scheduled.project, title };
+    const savedAt = new Date().toISOString();
+    setProject(nextProject);
+    setLastSavedAt(savedAt);
     triggerDownload(
-      `${project.title.replace(/\s+/g, '_')}.xml`,
-      exportProjectToMspXml(scheduled.project),
+      `${title.replace(/\s+/g, '_')}.gantt.json`,
+      JSON.stringify({ savedAt, project: nextProject }, null, 2),
+      'application/json'
+    );
+    notify(`Saved ${title}.gantt.json`);
+  };
+
+  const handleImportJson = (jsonText: string) => {
+    try {
+      const raw = JSON.parse(jsonText) as SavedProjectBundle | ProjectData;
+      const loaded = 'project' in raw && raw.project?.tasks ? raw.project : (raw as ProjectData);
+      if (!loaded?.tasks) throw new Error('Invalid project file');
+      undoStack.current = [];
+      redoStack.current = [];
+      setProject(scheduleProject(loaded, settings.fileSettings.workingTime.hoursPerDay).project);
+      if ('savedAt' in raw && typeof raw.savedAt === 'string') {
+        setLastSavedAt(raw.savedAt);
+      }
+      notify(`Opened '${loaded.title}'`);
+    } catch {
+      notify('Could not parse .gantt.json file');
+    }
+  };
+
+  const handleExportXml = (customTitle?: string) => {
+    const title = customTitle?.trim() || project.title;
+    triggerDownload(
+      `${title.replace(/\s+/g, '_')}.xml`,
+      exportProjectToMspXml({ ...scheduled.project, title }),
       'application/xml'
     );
     notify('Exported MS Project XML');
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = (customTitle?: string) => {
+    const title = customTitle?.trim() || project.title;
     triggerDownload(
-      `${project.title.replace(/\s+/g, '_')}.csv`,
-      exportProjectToCsv(scheduled.project),
+      `${title.replace(/\s+/g, '_')}.csv`,
+      exportProjectToCsv({ ...scheduled.project, title }),
       'text/csv'
     );
     notify('Exported Task Schedule CSV');
@@ -388,6 +472,8 @@ export default function App() {
     const sel = project.tasks.find((t) => t.id === selectedTaskId);
     switch (cmd) {
       case 'save':
+        handleSaveLocal();
+        break;
       case 'export_xml':
         handleExportXml();
         break;
@@ -716,6 +802,8 @@ export default function App() {
           project={scheduled.project}
           overallocations={scheduled.overallocations}
           tokens={tokens}
+          lastSavedAt={lastSavedAt}
+          hasSavedSnapshot={Boolean(lastSavedAt)}
           onClose={() => setBackstageSection(null)}
           onNewProject={() => {
             undoStack.current = [];
@@ -723,6 +811,9 @@ export default function App() {
             setProject(createSampleProjectData());
             notify('Loaded clean starter project');
           }}
+          onSaveLocal={handleSaveLocal}
+          onRestoreLocal={handleRestoreLocal}
+          onSaveJson={handleSaveJson}
           onImportXml={(xmlText) => {
             const imported = importMspXmlToProject(xmlText);
             if (imported) {
@@ -734,6 +825,7 @@ export default function App() {
               notify('Could not parse XML file');
             }
           }}
+          onImportJson={handleImportJson}
           onExportXml={handleExportXml}
           onExportCsv={handleExportCsv}
           onExportLinuxZip={handleExportLinuxZip}

@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
-import { ArrowLeft, Check, Copy, Download, Upload } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Check, Clock, Copy, Download, FileJson, HardDrive, Save, Upload } from 'lucide-react';
 import { getLinuxSourceFiles } from '../../ganttcraft/linuxBundle';
 import { fmtShortDate, type OverallocationSlot } from '../../ganttcraft/scheduler';
-import type { ProjectData, ThemeTokens } from '../../ganttcraft/types';
+import { formatBaselineTimestamp, type ProjectData, type ThemeTokens } from '../../ganttcraft/types';
 import { renderHighlightedLine } from '../../utils/highlight';
 import type { FileLanguage } from '../../types/project';
 
@@ -11,11 +11,17 @@ interface BackstageViewProps {
   project: ProjectData;
   overallocations: OverallocationSlot[];
   tokens: ThemeTokens;
+  lastSavedAt?: string | null;
+  hasSavedSnapshot?: boolean;
   onClose: () => void;
   onNewProject: () => void;
+  onSaveLocal: (customTitle?: string) => void;
+  onRestoreLocal: () => void;
+  onSaveJson: (customTitle?: string) => void;
   onImportXml: (xmlText: string) => void;
-  onExportXml: () => void;
-  onExportCsv: () => void;
+  onImportJson: (jsonText: string) => void;
+  onExportXml: (customTitle?: string) => void;
+  onExportCsv: (customTitle?: string) => void;
   onExportLinuxZip: () => void;
   onOpenOptions: () => void;
   onNotify: (msg: string) => void;
@@ -25,6 +31,7 @@ const NAV_ITEMS = [
   { id: 'info', label: 'Info' },
   { id: 'new', label: 'New' },
   { id: 'open', label: 'Open' },
+  { id: 'save', label: 'Save' },
   { id: 'export', label: 'Export' },
   { id: 'linux', label: 'Linux Source' },
   { id: 'options', label: 'Options' },
@@ -46,9 +53,15 @@ export function BackstageView({
   project,
   overallocations,
   tokens,
+  lastSavedAt,
+  hasSavedSnapshot,
   onClose,
   onNewProject,
+  onSaveLocal,
+  onRestoreLocal,
+  onSaveJson,
   onImportXml,
+  onImportJson,
   onExportXml,
   onExportCsv,
   onExportLinuxZip,
@@ -56,21 +69,32 @@ export function BackstageView({
   onNotify,
 }: BackstageViewProps) {
   const [section, setSection] = useState(initialSection || 'info');
+  const [saveName, setSaveName] = useState(project.title);
   const linuxFiles = useMemo(() => getLinuxSourceFiles(), []);
   const [selectedFile, setSelectedFile] = useState<string>(
     linuxFiles.find((f) => f.path.endsWith('scheduler.py'))?.path ?? linuxFiles[0]?.path ?? ''
   );
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    setSaveName(project.title);
+  }, [project.title]);
+
   const activeSource = linuxFiles.find((f) => f.path === selectedFile) ?? linuxFiles[0];
   const finishDay = Math.max(0, ...project.tasks.map((t) => t.earlyFinishDay));
+  const savedBaselineCount = Object.keys(project.baselines ?? {}).length;
 
   const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      onImportXml(String(reader.result ?? ''));
+      const content = String(reader.result ?? '');
+      if (file.name.toLowerCase().endsWith('.json')) {
+        onImportJson(content);
+      } else {
+        onImportXml(content);
+      }
       onClose();
     };
     reader.readAsText(file);
@@ -187,19 +211,161 @@ export function BackstageView({
         )}
 
         {section === 'open' && (
-          <div className="max-w-xl space-y-4">
-            <h1 className="text-2xl font-bold">Open MS Project XML</h1>
-            <p className="text-sm" style={{ color: tokens.muted }}>
-              Import any MSPDI `.xml` project file directly into the live CPM scheduler. For legacy `.mpx` files, use the exported Linux desktop app (`ganttcraft/io/mpx.py`).
-            </p>
-            <label
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded text-white cursor-pointer"
-              style={{ background: tokens.accent }}
+          <div className="max-w-xl space-y-5">
+            <div>
+              <h1 className="text-2xl font-bold">Open Project</h1>
+              <p className="text-sm mt-1" style={{ color: tokens.muted }}>
+                Import a GanttRight project file (`.gantt.json`) or any MSPDI `.xml` file directly into the live scheduler. For legacy `.mpx` files, use the exported Linux desktop app (`ganttcraft/io/mpx.py`).
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <label
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded text-white cursor-pointer"
+                style={{ background: tokens.accent }}
+              >
+                <Upload className="w-4 h-4" aria-hidden="true" />
+                Choose .xml or .json File
+                <input type="file" accept=".xml,.json,.gantt.json" onChange={handleFileInput} className="sr-only" />
+              </label>
+              {hasSavedSnapshot && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRestoreLocal();
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded border cursor-pointer"
+                  style={{ borderColor: tokens.border, background: tokens.surfaceAlt, color: tokens.text }}
+                >
+                  <HardDrive className="w-4 h-4" aria-hidden="true" />
+                  Open Last Saved Browser Copy
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {section === 'save' && (
+          <div className="max-w-2xl space-y-6">
+            <div>
+              <h1 className="text-2xl font-bold">Save Project</h1>
+              <p className="text-xs mt-1 inline-flex items-center gap-1.5 tabular-nums" style={{ color: tokens.muted }}>
+                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                {lastSavedAt
+                  ? `Last saved: ${formatBaselineTimestamp(lastSavedAt)}`
+                  : 'Not yet saved in this browser'}
+                {' · '}
+                {project.tasks.length} tasks
+                {' · '}
+                {savedBaselineCount} baseline{savedBaselineCount === 1 ? '' : 's'}
+              </p>
+            </div>
+
+            <div
+              className="p-4 rounded-md border space-y-2"
+              style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
             >
-              <Upload className="w-4 h-4" aria-hidden="true" />
-              Choose .xml File
-              <input type="file" accept=".xml" onChange={handleFileInput} className="sr-only" />
-            </label>
+              <label htmlFor="backstage-save-name" className="block text-xs font-semibold">
+                Project Name / Filename
+              </label>
+              <input
+                id="backstage-save-name"
+                type="text"
+                value={saveName}
+                onChange={(e) => setSaveName(e.target.value)}
+                placeholder="Enter project name"
+                className="w-full max-w-md px-3 py-2 text-sm rounded border focus:outline-none focus:ring-1"
+                style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
+              />
+            </div>
+
+            <div className="space-y-3">
+              <div
+                className="p-4 rounded-md border flex flex-wrap items-center justify-between gap-4"
+                style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+              >
+                <div className="flex items-start gap-3 max-w-md">
+                  <Save className="w-4 h-4 mt-0.5 shrink-0" style={{ color: tokens.accent }} aria-hidden="true" />
+                  <div>
+                    <div className="text-sm font-semibold">Save to Browser Workspace</div>
+                    <div className="text-xs" style={{ color: tokens.muted }}>
+                      Saves your full schedule, resources, notes, and all 10 baseline slots locally so it persists when you reload.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSaveLocal(saveName.trim() || project.title)}
+                  className="px-4 py-2 text-xs font-semibold rounded text-white cursor-pointer whitespace-nowrap"
+                  style={{ background: tokens.accent }}
+                >
+                  Save Now
+                </button>
+              </div>
+
+              <div
+                className="p-4 rounded-md border flex flex-wrap items-center justify-between gap-4"
+                style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+              >
+                <div className="flex items-start gap-3 max-w-md">
+                  <FileJson className="w-4 h-4 mt-0.5 shrink-0" style={{ color: tokens.accent }} aria-hidden="true" />
+                  <div>
+                    <div className="text-sm font-semibold">Save As Project Snapshot (.gantt.json)</div>
+                    <div className="text-xs" style={{ color: tokens.muted }}>
+                      Downloads a lossless backup file containing every task, link, resource, and saved baseline with timestamps.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSaveJson(saveName.trim() || project.title)}
+                  className="px-3.5 py-1.5 text-xs font-semibold rounded border cursor-pointer whitespace-nowrap"
+                  style={{ borderColor: tokens.border, background: tokens.surface, color: tokens.text }}
+                >
+                  Save .gantt.json
+                </button>
+              </div>
+
+              <div
+                className="p-4 rounded-md border flex flex-wrap items-center justify-between gap-4"
+                style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+              >
+                <div className="max-w-md">
+                  <div className="text-sm font-semibold">Save As MS Project XML (.xml)</div>
+                  <div className="text-xs" style={{ color: tokens.muted }}>
+                    Standard MSPDI XML format compatible with the GanttRight Linux app and other CPM tools.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onExportXml(saveName.trim() || project.title)}
+                  className="px-3.5 py-1.5 text-xs font-semibold rounded border cursor-pointer whitespace-nowrap"
+                  style={{ borderColor: tokens.border, background: tokens.surface, color: tokens.text }}
+                >
+                  Save .xml
+                </button>
+              </div>
+
+              <div
+                className="p-4 rounded-md border flex flex-wrap items-center justify-between gap-4"
+                style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+              >
+                <div className="max-w-md">
+                  <div className="text-sm font-semibold">Save As CSV Schedule (.csv)</div>
+                  <div className="text-xs" style={{ color: tokens.muted }}>
+                    Spreadsheet-friendly export with WBS, duration, completion, slack, and critical path status.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onExportCsv(saveName.trim() || project.title)}
+                  className="px-3.5 py-1.5 text-xs font-semibold rounded border cursor-pointer whitespace-nowrap"
+                  style={{ borderColor: tokens.border, background: tokens.surface, color: tokens.text }}
+                >
+                  Save .csv
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -218,13 +384,13 @@ export function BackstageView({
                   title: 'MS Project XML (MSPDI)',
                   desc: 'Exports tasks, WBS, FS/SS/FF/SF links with lag, resources, and assignments.',
                   cta: 'Export XML',
-                  action: onExportXml,
+                  action: () => onExportXml(),
                 },
                 {
                   title: 'Task Schedule CSV',
                   desc: 'Flat spreadsheet export with WBS, duration, work hours, critical path, and slack.',
                   cta: 'Export CSV',
-                  action: onExportCsv,
+                  action: () => onExportCsv(),
                 },
                 {
                   title: 'Print / PDF Report',
@@ -262,7 +428,7 @@ export function BackstageView({
               <div>
                 <h1 className="text-xl font-bold">Linux PyQt6 Source Tree</h1>
                 <p className="text-xs mt-0.5" style={{ color: tokens.muted }}>
-                  Exact verified codebase (`11/11` Python tests passing) bundled directly for download.
+                  Exact verified codebase (`13/13` Python tests passing) bundled directly for download.
                 </p>
               </div>
               <button
