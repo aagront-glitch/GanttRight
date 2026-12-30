@@ -387,6 +387,10 @@ class TestIoAndConfig(unittest.TestCase):
         splash_src = (root / "ganttcraft" / "ui" / "splash.py").read_text(encoding="utf-8")
         self.assertIn(f'SPLASH_BG_COLOR = "{match.group(1)}"', splash_src)
         self.assertIn("SPLASH_DURATION_MS = 6000", splash_src)
+        self.assertIn("WA_TranslucentBackground", splash_src)
+        self.assertIn("SPLASH_CORNER_RADIUS", splash_src)
+        self.assertIn("setItalic(True)", splash_src)
+        self.assertIn('QLabel("™")', splash_src)
 
 
 # ---------------------------------------------------------------------------
