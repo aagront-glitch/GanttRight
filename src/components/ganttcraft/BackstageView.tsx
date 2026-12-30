@@ -8,6 +8,7 @@ import {
 } from '../../ganttcraft/linuxBundle';
 import { fmtShortDate, type OverallocationSlot } from '../../ganttcraft/scheduler';
 import { formatBaselineTimestamp, type ProjectData, type ThemeTokens } from '../../ganttcraft/types';
+import { DesktopTestingDrivePanel } from './DesktopTestingDrivePanel';
 import { renderHighlightedLine } from '../../utils/highlight';
 import type { FileLanguage } from '../../types/project';
 
@@ -41,6 +42,7 @@ const NAV_ITEMS = [
   { id: 'save', label: 'Save' },
   { id: 'export', label: 'Export' },
   { id: 'linux', label: 'Linux Source' },
+  { id: 'testing', label: 'Testing & Drive' },
   { id: 'options', label: 'Options' },
   { id: 'about', label: 'About' },
 ];
@@ -215,6 +217,14 @@ export function BackstageView({
                 style={{ borderColor: tokens.border }}
               >
                 Browse Baselined Linux Source ({linuxFiles.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSection('testing')}
+                className="px-4 py-2 text-xs font-medium rounded border cursor-pointer"
+                style={{ borderColor: tokens.border }}
+              >
+                Desktop Test Plan &amp; Drive
               </button>
             </div>
           </div>
@@ -456,6 +466,10 @@ export function BackstageView({
               ))}
             </div>
           </div>
+        )}
+
+        {section === 'testing' && (
+          <DesktopTestingDrivePanel tokens={tokens} onNotify={onNotify} />
         )}
 
         {section === 'linux' && activeSource && (
