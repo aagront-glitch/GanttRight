@@ -392,6 +392,15 @@ class TestIoAndConfig(unittest.TestCase):
         self.assertIn("setItalic(True)", splash_src)
         self.assertIn('QLabel("™")', splash_src)
 
+    def test_pyqt6_qstyle_enum_safety(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        for py_file in (root / "ganttcraft").rglob("*.py"):
+            src = py_file.read_text(encoding="utf-8")
+            self.assertNotIn("QStyle.Control.", src, f"Invalid PyQt6 enum QStyle.Control in {py_file}")
+        inspector_src = (root / "ganttcraft" / "ui" / "task_inspector.py").read_text(encoding="utf-8")
+        self.assertIn("QStyle.ControlElement.CE_ComboBoxLabel", inspector_src)
+        self.assertIn("painter.end()", inspector_src)
+
 
 # ---------------------------------------------------------------------------
 # Minimal CFBF (OLE2 v3) + MPP14 binary fixture builders for tests

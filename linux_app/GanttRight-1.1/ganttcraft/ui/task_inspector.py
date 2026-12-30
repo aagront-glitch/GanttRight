@@ -82,13 +82,16 @@ class _AbbrevComboBox(QComboBox):
 
     def paintEvent(self, event) -> None:  # type: ignore[override]
         painter = QStylePainter(self)
-        opt = QStyleOptionComboBox()
-        self.initStyleOption(opt)
-        data = self.currentData()
-        if data:
-            opt.currentText = str(data)
-        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, opt)
-        painter.drawControl(QStyle.Control.CE_ComboBoxLabel, opt)
+        try:
+            opt = QStyleOptionComboBox()
+            self.initStyleOption(opt)
+            data = self.currentData()
+            if data:
+                opt.currentText = str(data)
+            painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, opt)
+            painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, opt)
+        finally:
+            painter.end()
 
 
 class TaskInspectorPane(QFrame):
@@ -456,14 +459,20 @@ class TaskInspectorPane(QFrame):
     def _clear_layout(self, layout: QVBoxLayout) -> None:
         while layout.count():
             item = layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
             elif item.layout():
                 sub = item.layout()
                 while sub.count():
                     si = sub.takeAt(0)
-                    if si.widget():
-                        si.widget().deleteLater()
+                    sw = si.widget()
+                    if sw is not None:
+                        sw.hide()
+                        sw.setParent(None)
+                        sw.deleteLater()
 
     def _rebuild_predecessor_rows(self, task: Optional[Task], project: Optional[Project]) -> None:
         pal = get_palette(self.theme)
@@ -541,11 +550,11 @@ class TaskInspectorPane(QFrame):
                     pid = int(c_box.itemData(index) or 0)
                     if old_p is not None:
                         if pid <= 0:
-                            self.remove_link_requested.emit(s_id, old_p)
+                            QTimer.singleShot(0, lambda: self.remove_link_requested.emit(s_id, old_p))
                         elif pid != old_p:
-                            self.update_link_requested.emit(s_id, old_p, pid, lt_v, lg_d)
+                            QTimer.singleShot(0, lambda: self.update_link_requested.emit(s_id, old_p, pid, lt_v, lg_d))
                     elif pid > 0:
-                        self.add_link_requested.emit(s_id, pid, LinkType.FS.value, 0.0)
+                        QTimer.singleShot(0, lambda: self.add_link_requested.emit(s_id, pid, LinkType.FS.value, 0.0))
                 return _handler
 
             id_combo.activated.connect(_make_id_handler(tid, cur_pred_id, id_combo, cur_lt, cur_lag_days))
@@ -572,12 +581,15 @@ class TaskInspectorPane(QFrame):
                 rel_combo.setCurrentIndex(r_idx)
             if dep is not None:
                 rel_combo.setToolTip(dep.link_type.label)
-                rel_combo.activated.connect(
-                    lambda idx, s_id=tid, p_id=cur_pred_id, cb=rel_combo, lg=cur_lag_days: (
-                        not self._loading
-                        and self.update_link_requested.emit(s_id, p_id, p_id, str(cb.itemData(idx) or "FS"), lg)
-                    )
-                )
+                def _make_rel_handler(s_id: int, p_id: int, cb: QComboBox, lg: float):
+                    def _handler(idx: int) -> None:
+                        if self._loading or idx < 0:
+                            return
+                        new_lt = str(cb.itemData(idx) or "FS")
+                        QTimer.singleShot(0, lambda: self.update_link_requested.emit(s_id, p_id, p_id, new_lt, lg))
+                    return _handler
+
+                rel_combo.activated.connect(_make_rel_handler(tid, cur_pred_id, rel_combo, cur_lag_days))
             self._pred_table.setCellWidget(row_idx, 2, rel_combo)
 
             # Col 3: Lag in days (autopopulates with 0d; negative, zero, or positive)
@@ -603,7 +615,10 @@ class TaskInspectorPane(QFrame):
                             return
                         ed.setText(_format_lag_days(parsed))
                         if parsed != prev_lg:
-                            self.update_link_requested.emit(s_id, p_id, p_id, lt_v, parsed)
+                            QTimer.singleShot(
+                                0,
+                                lambda: self.update_link_requested.emit(s_id, p_id, p_id, lt_v, parsed),
+                            )
                     return _commit
 
                 lag_edit.editingFinished.connect(
@@ -628,9 +643,17 @@ class TaskInspectorPane(QFrame):
                 )
             rem_btn.setToolTip("Remove predecessor" if dep is not None else ("Remove row" if visible_rows > 5 else "Empty row"))
             if dep is not None:
-                rem_btn.clicked.connect(lambda _=False, s_id=tid, p_id=cur_pred_id: self.remove_link_requested.emit(s_id, p_id))
+                rem_btn.clicked.connect(
+                    lambda _=False, s_id=tid, p_id=cur_pred_id: QTimer.singleShot(
+                        0, lambda: self.remove_link_requested.emit(s_id, p_id)
+                    )
+                )
             elif visible_rows > 5:
-                rem_btn.clicked.connect(lambda _=False, t_id=tid, mn=min_rows, vr=visible_rows: self._shrink_predecessor_rows(t_id, mn, vr))
+                rem_btn.clicked.connect(
+                    lambda _=False, t_id=tid, mn=min_rows, vr=visible_rows: QTimer.singleShot(
+                        0, lambda: self._shrink_predecessor_rows(t_id, mn, vr)
+                    )
+                )
             self._pred_table.setCellWidget(row_idx, 4, rem_btn)
 
         hdr_h = max(24, self._pred_table.horizontalHeader().sizeHint().height())
@@ -749,11 +772,11 @@ class TaskInspectorPane(QFrame):
                     rid = int(c_box.itemData(index) or 0)
                     if a_id is not None:
                         if rid <= 0:
-                            self.remove_assignment_requested.emit(a_id)
+                            QTimer.singleShot(0, lambda: self.remove_assignment_requested.emit(a_id))
                         else:
-                            self.update_assignment_requested.emit(a_id, rid, u_val)
+                            QTimer.singleShot(0, lambda: self.update_assignment_requested.emit(a_id, rid, u_val))
                     elif rid > 0:
-                        self.assign_resource_requested.emit(t_id, rid, 1.0)
+                        QTimer.singleShot(0, lambda: self.assign_resource_requested.emit(t_id, rid, 1.0))
                 return _handler
 
             combo.activated.connect(_make_combo_handler(tid, aid, combo, current_units))
@@ -769,12 +792,15 @@ class TaskInspectorPane(QFrame):
             units_spin.setValue(int(round(current_units * 100)))
             if asn is not None:
                 cur_rid = asn.resource_id
-                units_spin.editingFinished.connect(
-                    lambda a_id=aid, r_id=cur_rid, sp=units_spin: (
-                        not self._loading
-                        and self.update_assignment_requested.emit(a_id, r_id, max(0.05, min(10.0, sp.value() / 100.0)))
-                    )
-                )
+                def _make_units_handler(a_id: int, r_id: int, sp: QSpinBox):
+                    def _commit() -> None:
+                        if self._loading:
+                            return
+                        units_val = max(0.05, min(10.0, sp.value() / 100.0))
+                        QTimer.singleShot(0, lambda: self.update_assignment_requested.emit(a_id, r_id, units_val))
+                    return _commit
+
+                units_spin.editingFinished.connect(_make_units_handler(aid, cur_rid, units_spin))
             rh.addWidget(units_spin, 0)
 
             can_remove = (asn is not None) or (visible_rows > 3)
@@ -793,9 +819,17 @@ class TaskInspectorPane(QFrame):
                 )
             rem_btn.setToolTip("Remove assignment" if asn is not None else ("Remove row" if visible_rows > 3 else "Empty row"))
             if asn is not None:
-                rem_btn.clicked.connect(lambda _=False, a_id=aid: self.remove_assignment_requested.emit(a_id))
+                rem_btn.clicked.connect(
+                    lambda _=False, a_id=aid: QTimer.singleShot(
+                        0, lambda: self.remove_assignment_requested.emit(a_id)
+                    )
+                )
             elif visible_rows > 3:
-                rem_btn.clicked.connect(lambda _=False, t_id=tid, mn=min_rows, vr=visible_rows: self._shrink_resource_rows(t_id, mn, vr))
+                rem_btn.clicked.connect(
+                    lambda _=False, t_id=tid, mn=min_rows, vr=visible_rows: QTimer.singleShot(
+                        0, lambda: self._shrink_resource_rows(t_id, mn, vr)
+                    )
+                )
             rh.addWidget(rem_btn, 0)
 
             self._res_rows_layout.addWidget(row_w)
