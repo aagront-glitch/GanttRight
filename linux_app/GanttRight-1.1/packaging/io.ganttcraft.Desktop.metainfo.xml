@@ -21,7 +21,7 @@
   </provides>
   <releases>
     <release version="1.1.0" date="2026-12-30">
-      <description><p>GanttRight 1.1 adds direct .mpp import support (MPXJ conversion pipeline + olefile OLE2/MPP detection), multi-level grouped undo for complex resource leveling runs, and a searchable interactive Help Center (F1) with live undo history navigation.</p></description>
+      <description><p>GanttRight 1.1 adds native zero-Java MPP14+ .mpp import (plus optional MPXJ for Project 98–2007), spelled-out task constraints with Constraint Date enable/disable rules, tabbed Task Information (General, Predecessors table with 5–30 rows, and Resources rows with 3–30 rows), multi-level grouped undo for complex resource leveling runs, and a searchable interactive Help Center (F1).</p></description>
     </release>
     <release version="1.0.0" date="2026-12-29">
       <description><p>Initial Linux release featuring a clean-room CPM engine, Fluent ribbon, 3D rounded Gantt bars, File Settings (bar styles, Task Table fonts/colors, working time, columns/units), 10-slot Save Baseline popup with timestamps, dedicated File Save Area, XML/MPX/CSV/PDF support, and AppImage packaging.</p></description>

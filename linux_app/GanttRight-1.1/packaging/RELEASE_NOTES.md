@@ -8,6 +8,11 @@
 - **Multi-Level Undo Grouping (`ganttcraft/core/commands.py`):**
   - Added `CompoundCommand`, nested `begin_group()` / `end_group()` / `cancel_group()` / `group()` context manager, `undo_steps()`, and live history inspection.
   - Complex multi-iteration **Resource Leveling** runs and **Clear Leveling Delays** are now grouped atomically so a single `Ctrl+Z` reverses the entire run cleanly.
+- **Task Information Tabs & Spelled-Out Constraints (`ganttcraft/ui/task_inspector.py`):**
+  - Reorganized into **General**, **Predecessors**, and **Resources** tabs with undoable commands (`EditDependencyCommand`, `EditAssignmentCommand`, `RemoveAssignmentCommand`).
+  - Task Constraints spell out the full name with abbreviation in parentheses (e.g. `As Soon As Possible (ASAP)`), and **Constraint Date** is greyed out and uneditable unless a constraint other than `ASAP`/`ALAP` is chosen.
+  - **Predecessors** tab is a 5-row initial table (+ Add Row up to 30) with **ID** dropdown, read-only **Task Name**, **Type** dropdown (full label in menu, abbreviation only in cell), and **Lag** in days (default `0d`, negative/zero/positive).
+  - **Resources** tab starts with 3 rows (+ Add Row up to 30) with resource dropdown, allocation `%`, and remove button.
 - **Interactive Help Center (`ganttcraft/ui/help_dialog.py`):**
   - Press **`F1`** or open the **Help** tab (**Help Center**, **Shortcuts**, **Undo History**, **About**).
   - Includes live topic filtering, interactive Quick-Start action buttons, keyboard shortcut reference, live `.mpp` backend detection status, jump-back Undo History list, and the 1.0 / 1.1 / 1.2.x roadmap.

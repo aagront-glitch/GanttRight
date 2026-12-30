@@ -21,6 +21,14 @@ export function constraintRequiresDate(constraint: ConstraintType): boolean {
 }
 
 export const MAX_TASK_RESOURCES = 30;
+export const MAX_TASK_PREDECESSORS = 30;
+
+export const LINK_TYPE_LABELS: Record<LinkType, string> = {
+  FS: 'Finish-to-Start (FS)',
+  SS: 'Start-to-Start (SS)',
+  FF: 'Finish-to-Finish (FF)',
+  SF: 'Start-to-Finish (SF)',
+};
 
 export type ScheduleMode = 'fixed_duration' | 'fixed_units' | 'fixed_work';
 export type ResourceType = 'work' | 'material' | 'cost';

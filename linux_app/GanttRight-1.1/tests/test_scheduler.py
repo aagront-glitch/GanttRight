@@ -7,15 +7,18 @@ from datetime import date, datetime
 
 from ganttcraft.core.calendar import default_standard_calendar
 from ganttcraft.core.commands import (
+    AddDependencyCommand,
     AddTaskCommand,
     AssignResourceCommand,
     CommandStack,
     DeleteTaskCommand,
     EditAssignmentCommand,
+    EditDependencyCommand,
     EditTaskFieldCommand,
     RemoveAssignmentCommand,
 )
 from ganttcraft.core.models import (
+    MAX_TASK_PREDECESSORS,
     MAX_TASK_RESOURCES,
     Assignment,
     ConstraintType,
@@ -291,6 +294,46 @@ class TestScheduler(unittest.TestCase):
         stack.undo(p)
         self.assertEqual(len(p.task_assignments(1)), 1)
         self.assertEqual(p.task_assignments(1)[0].resource_id, 1)
+
+    def test_predecessor_edit_labels_and_max_cap(self) -> None:
+        self.assertEqual(MAX_TASK_PREDECESSORS, 30)
+        self.assertEqual(LinkType.FS.label, "Finish-to-Start (FS)")
+        self.assertEqual(LinkType.SS.label, "Start-to-Start (SS)")
+        self.assertEqual(LinkType.FF.label, "Finish-to-Finish (FF)")
+        self.assertEqual(LinkType.SF.label, "Start-to-Finish (SF)")
+
+        p = self._make_project()
+        t1 = Task(id=1, name="Alpha", duration_minutes=480)
+        t2 = Task(id=2, name="Beta", duration_minutes=480)
+        t3 = Task(id=3, name="Gamma", duration_minutes=480)
+        p.tasks = [t1, t2, t3]
+        stack = CommandStack()
+
+        stack.push(AddDependencyCommand(3, Dependency(predecessor_id=1, link_type=LinkType.FS, lag_minutes=0)), p)
+        self.assertEqual(len(t3.dependencies), 1)
+
+        # Edit predecessor ID, relationship type, and negative lag
+        stack.push(
+            EditDependencyCommand(
+                successor_id=3,
+                old_predecessor_id=1,
+                new_predecessor_id=2,
+                new_link_type=LinkType.SS,
+                new_lag_minutes=-480,
+            ),
+            p,
+        )
+        dep = t3.dependencies[0]
+        self.assertEqual(dep.predecessor_id, 2)
+        self.assertEqual(dep.link_type, LinkType.SS)
+        self.assertEqual(dep.lag_minutes, -480)
+
+        # Undo restores original link
+        stack.undo(p)
+        dep = t3.dependencies[0]
+        self.assertEqual(dep.predecessor_id, 1)
+        self.assertEqual(dep.link_type, LinkType.FS)
+        self.assertEqual(dep.lag_minutes, 0)
 
 
 if __name__ == "__main__":

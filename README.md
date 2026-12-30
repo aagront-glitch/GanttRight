@@ -14,6 +14,10 @@ GanttRight is a clean-room project management and CPM scheduling application del
 - **Multi-Level Undo Grouping for Complex Leveling Runs:**
   - Every delay shift applied during a multi-iteration **Resource Leveling** run (and **Clear Leveling Delays**) is wrapped in a single `CompoundCommand`. A single `Ctrl+Z` cleanly reverses the entire leveling run, and `Ctrl+Y` reapplies it.
   - Linux `CommandStack` now supports nested `begin_group()` / `end_group()` / `cancel_group()` / `group()` context managers and `undo_steps()`.
+- **Task Information Tabs (General · Predecessors · Resources):**
+  - **General:** Task name, duration, priority, **spelled-out Task Constraints** with abbreviations in parentheses (e.g. `As Soon As Possible (ASAP)`), a **Constraint Date** field that is disabled/greyed out for `ASAP` and `ALAP` and editable for all dated constraints, calculated schedule dates/slack, and notes.
+  - **Predecessors Tab (Table):** Shows **5 rows initially** with **+ Add Row** up to **30 predecessors** per task. Columns: **ID** dropdown (excluding self and already-linked IDs), read-only auto-populated **Task Name**, **Type** relationship dropdown (full label with abbreviation in the menu, abbreviation only such as `FS`/`SS`/`FF`/`SF` in the cell), and **Lag** in days (defaults to `0d`, accepts negative, zero, or positive values).
+  - **Resources Tab (Rows):** Shows **3 rows initially** with **+ Add Row** up to **30 resources** per task. Each row includes a resource dropdown (preventing duplicates), allocation `%` input, and remove button, all wired to undo/redo.
 - **Interactive Help Center (`F1`):**
   - Searchable Help panel/dialog accessible from the **Help** tab (**Help Center**, **Shortcuts**, **Undo History**, **About**) or by pressing `F1`.
   - Features interactive Quick-Start action buttons, keyboard shortcuts, scheduling & leveling undo guide, file format reference (with live local `.mpp` backend detection on Linux), jump-back **Undo History**, and the release roadmap.
@@ -71,7 +75,7 @@ GanttRight/
 │   ├── GanttRight-1.1/                 # LATEST BASELINED RELEASE (v1.1.0, Python + PyQt6)
 │   │   ├── ganttcraft/                 # core/, io/ (incl. mpp.py, mpp14.py), ui/ (incl. help_dialog.py)
 │   │   ├── packaging/                  # AppImage builder, .desktop, AppStream XML, release notes
-│   │   ├── tests/                      # 18 unit & regression tests (test_scheduler.py, test_io_and_config.py)
+│   │   ├── tests/                      # 20 unit & regression tests (test_scheduler.py, test_io_and_config.py)
 │   │   ├── run.sh                      # One-command virtualenv setup & launcher
 │   │   ├── README.md                   # Linux v1.1.0 documentation
 │   │   ├── README.txt                  # Plain-text copy of v1.1.0 README.md

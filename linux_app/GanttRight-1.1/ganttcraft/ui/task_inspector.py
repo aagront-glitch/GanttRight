@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Dict, Optional
 
@@ -13,18 +14,30 @@ from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QStyle,
+    QStyleOptionComboBox,
+    QStylePainter,
+    QTableWidget,
     QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from ..core.models import MAX_TASK_RESOURCES, ConstraintType, Project, Task
+from ..core.models import (
+    MAX_TASK_PREDECESSORS,
+    MAX_TASK_RESOURCES,
+    ConstraintType,
+    LinkType,
+    Project,
+    Task,
+)
 from ..io.config_store import (
     FileSettingsConfig,
     duration_unit_suffix,
@@ -36,6 +49,7 @@ from .themes import get_palette
 
 
 CONSTRAINT_ITEMS = [(c.label, c.value) for c in ConstraintType]
+LINK_TYPE_ITEMS = [(lt.label, lt.value) for lt in LinkType]
 
 
 def _make_divider(border_color: str) -> QFrame:
@@ -46,11 +60,44 @@ def _make_divider(border_color: str) -> QFrame:
     return line
 
 
+def _format_lag_days(lag_days: float) -> str:
+    clean = round(float(lag_days), 2)
+    if clean == int(clean):
+        return f"{int(clean)}d"
+    return f"{clean:g}d"
+
+
+def _parse_lag_days(text: str) -> Optional[float]:
+    cleaned = re.sub(r"d(ays?)?$", "", text.strip(), flags=re.IGNORECASE).strip()
+    if cleaned == "":
+        return 0.0
+    try:
+        return round(float(cleaned), 2)
+    except ValueError:
+        return None
+
+
+class _AbbrevComboBox(QComboBox):
+    """QComboBox showing full relationship labels in the popup but only the abbreviation when closed."""
+
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        painter = QStylePainter(self)
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        data = self.currentData()
+        if data:
+            opt.currentText = str(data)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, opt)
+        painter.drawControl(QStyle.Control.CE_ComboBoxLabel, opt)
+
+
 class TaskInspectorPane(QFrame):
-    """Collapsible right-hand Task Information panel with General and Resources tabs."""
+    """Collapsible right-hand Task Information panel with General, Predecessors, and Resources tabs."""
 
     field_edited = pyqtSignal(int, str, object)  # task_id, field_name, new_value
     duration_edited = pyqtSignal(int, int, bool)  # task_id, duration_minutes, is_milestone
+    add_link_requested = pyqtSignal(int, int, str, float)  # succ_id, pred_id, link_type, lag_days
+    update_link_requested = pyqtSignal(int, int, int, str, float)  # succ_id, old_pred_id, new_pred_id, link_type, lag_days
     remove_link_requested = pyqtSignal(int, int)  # successor_id, predecessor_id
     assign_resource_requested = pyqtSignal(int, int, float)  # task_id, resource_id, units
     update_assignment_requested = pyqtSignal(int, int, float)  # assignment_id, resource_id, units
@@ -59,14 +106,15 @@ class TaskInspectorPane(QFrame):
     def __init__(self, theme: str = "colorful") -> None:
         super().__init__()
         self.setObjectName("inspectorPane")
-        self.setMinimumWidth(296)
-        self.setMaximumWidth(380)
+        self.setMinimumWidth(380)
+        self.setMaximumWidth(460)
         self.theme = theme
         self._task_id: Optional[int] = None
         self._project: Optional[Project] = None
         self._file_settings: FileSettingsConfig = FileSettingsConfig()
         self._loading = False
         self._pending_notes_task_id: Optional[int] = None
+        self._pred_row_counts: Dict[int, int] = {}
         self._row_counts: Dict[int, int] = {}
 
         self._notes_timer = QTimer(self)
@@ -93,7 +141,7 @@ class TaskInspectorPane(QFrame):
         header_box.addWidget(self._title_lbl)
         outer.addWidget(self._header_wrap)
 
-        # Tabbed body: General | Resources
+        # Tabbed body: General | Predecessors | Resources
         self._tabs = QTabWidget()
         self._tabs.setObjectName("inspectorTabs")
         self._tabs.setDocumentMode(True)
@@ -195,20 +243,6 @@ class TaskInspectorPane(QFrame):
         dates_grid.addWidget(self._slack_val, 2, 1)
         self._layout.addLayout(dates_grid)
 
-        # Predecessors section
-        self._div_preds = _make_divider("#D5E0D9")
-        self._layout.addWidget(self._div_preds)
-        preds_title = QLabel("Predecessors")
-        preds_title.setStyleSheet("background: transparent; font-size: 12px; font-weight: 700;")
-        self._layout.addWidget(preds_title)
-
-        self._preds_host = QWidget()
-        self._preds_host.setStyleSheet("background: transparent;")
-        self._preds_layout = QVBoxLayout(self._preds_host)
-        self._preds_layout.setContentsMargins(0, 0, 0, 0)
-        self._preds_layout.setSpacing(4)
-        self._layout.addWidget(self._preds_host)
-
         # Notes section
         self._div_notes = _make_divider("#D5E0D9")
         self._layout.addWidget(self._div_notes)
@@ -221,6 +255,70 @@ class TaskInspectorPane(QFrame):
 
         self._layout.addStretch(1)
         self._tabs.addTab(self._scroll, "General")
+
+        # --- Predecessors Tab ---
+        self._pred_scroll = QScrollArea()
+        self._pred_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._pred_scroll.setWidgetResizable(True)
+        self._pred_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        self._pred_content = QWidget()
+        self._pred_content.setObjectName("inspectorPredecessorsContent")
+        self._pred_layout = QVBoxLayout(self._pred_content)
+        self._pred_layout.setContentsMargins(10, 12, 10, 14)
+        self._pred_layout.setSpacing(8)
+        self._pred_scroll.setWidget(self._pred_content)
+
+        pred_hdr = QHBoxLayout()
+        pred_hdr.setSpacing(6)
+        self._pred_hdr_lbl = QLabel("Link predecessor tasks and set lag in days.")
+        self._pred_count_lbl = QLabel(f"0 / {MAX_TASK_PREDECESSORS}")
+        self._pred_count_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        pred_hdr.addWidget(self._pred_hdr_lbl, 1)
+        pred_hdr.addWidget(self._pred_count_lbl, 0)
+        self._pred_layout.addLayout(pred_hdr)
+
+        self._pred_table = QTableWidget(0, 5)
+        self._pred_table.setHorizontalHeaderLabels(["ID", "Task Name", "Type", "Lag", ""])
+        self._pred_table.verticalHeader().setVisible(False)
+        self._pred_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self._pred_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._pred_table.setShowGrid(True)
+        self._pred_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._pred_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        hdr = self._pred_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self._pred_table.setColumnWidth(0, 56)
+        self._pred_table.setColumnWidth(2, 60)
+        self._pred_table.setColumnWidth(3, 56)
+        self._pred_table.setColumnWidth(4, 24)
+        self._pred_layout.addWidget(self._pred_table)
+
+        self._pred_empty_hint = QLabel("Add another task to create predecessor links.")
+        self._pred_empty_hint.setWordWrap(True)
+        self._pred_empty_hint.setVisible(False)
+        self._pred_layout.addWidget(self._pred_empty_hint)
+
+        self._div_pred_footer = _make_divider("#D5E0D9")
+        self._pred_layout.addWidget(self._div_pred_footer)
+
+        self._add_pred_row_btn = QPushButton("+ Add Row")
+        self._add_pred_row_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._add_pred_row_btn.clicked.connect(self._on_add_predecessor_row)
+        self._pred_layout.addWidget(self._add_pred_row_btn)
+
+        self._pred_limit_lbl = QLabel(f"Maximum of {MAX_TASK_PREDECESSORS} predecessors per task reached.")
+        self._pred_limit_lbl.setWordWrap(True)
+        self._pred_limit_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._pred_limit_lbl.setVisible(False)
+        self._pred_layout.addWidget(self._pred_limit_lbl)
+
+        self._pred_layout.addStretch(1)
+        self._tabs.addTab(self._pred_scroll, "Predecessors")
 
         # --- Resources Tab ---
         self._res_scroll = QScrollArea()
@@ -282,15 +380,16 @@ class TaskInspectorPane(QFrame):
         self.setStyleSheet(f"QFrame#inspectorPane {{ background-color: {pal.surface}; border-left: 1px solid {pal.border}; }}")
         self._header_wrap.setStyleSheet(f"QWidget#inspectorHeader {{ background-color: {pal.surface}; }}")
         self._content.setStyleSheet(f"QWidget#inspectorContent {{ background-color: {pal.surface}; color: {pal.text}; }}")
+        self._pred_content.setStyleSheet(f"QWidget#inspectorPredecessorsContent {{ background-color: {pal.surface}; color: {pal.text}; }}")
         self._res_content.setStyleSheet(f"QWidget#inspectorResourcesContent {{ background-color: {pal.surface}; color: {pal.text}; }}")
-        self._scroll.setStyleSheet(f"QScrollArea {{ background-color: {pal.surface}; border: none; }}")
-        self._res_scroll.setStyleSheet(f"QScrollArea {{ background-color: {pal.surface}; border: none; }}")
+        for sc in (self._scroll, self._pred_scroll, self._res_scroll):
+            sc.setStyleSheet(f"QScrollArea {{ background-color: {pal.surface}; border: none; }}")
         self._tabs.setStyleSheet(
             f"QTabWidget#inspectorTabs::pane {{ border: none; border-top: 1px solid {pal.border}; background-color: {pal.surface}; }}"
             f"QTabWidget#inspectorTabs QTabBar {{ background-color: {pal.surface_alt}; }}"
             f"QTabWidget#inspectorTabs QTabBar::tab {{"
             f"  background-color: transparent; color: {pal.muted}; border: none;"
-            f"  border-bottom: 2px solid transparent; padding: 7px 12px; font-size: 12px; font-weight: 500;"
+            f"  border-bottom: 2px solid transparent; padding: 7px 11px; font-size: 12px; font-weight: 500;"
             f"}}"
             f"QTabWidget#inspectorTabs QTabBar::tab:selected {{"
             f"  background-color: {pal.surface}; color: {pal.accent};"
@@ -298,7 +397,13 @@ class TaskInspectorPane(QFrame):
             f"}}"
             f"QTabWidget#inspectorTabs QTabBar::tab:hover:!selected {{ color: {pal.text}; }}"
         )
-        for div in (self._div_dates, self._div_preds, self._div_notes, self._div_res_footer):
+        self._pred_table.setStyleSheet(
+            f"QTableWidget {{ background-color: {pal.surface}; color: {pal.text}; "
+            f"gridline-color: {pal.border}; border: 1px solid {pal.border}; border-radius: 4px; }}"
+            f"QHeaderView::section {{ background-color: {pal.surface_alt}; color: {pal.muted}; "
+            f"border: none; border-bottom: 1px solid {pal.border}; padding: 4px 5px; font-size: 11px; font-weight: 600; }}"
+        )
+        for div in (self._div_dates, self._div_notes, self._div_pred_footer, self._div_res_footer):
             div.setStyleSheet(f"background-color: {pal.border}; border: none;")
         muted_lbl = f"background: transparent; color: {pal.muted}; font-size: 11px;"
         self._meta_lbl.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px; font-family: monospace;")
@@ -310,12 +415,16 @@ class TaskInspectorPane(QFrame):
             self._constraint_lbl,
             self._constraint_date_lbl,
             self._notes_lbl,
+            self._pred_hdr_lbl,
+            self._pred_empty_hint,
+            self._pred_limit_lbl,
             self._res_empty_hint,
             self._res_limit_lbl,
         ):
             lbl.setStyleSheet(muted_lbl)
         self._res_hdr_lbl.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px; font-weight: 600;")
-        self._res_count_lbl.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px; font-family: monospace;")
+        for cnt in (self._pred_count_lbl, self._res_count_lbl):
+            cnt.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px; font-family: monospace;")
         for lbl in (self._start_key, self._finish_key, self._slack_key):
             lbl.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px; font-family: monospace;")
         field_qss = (
@@ -341,6 +450,7 @@ class TaskInspectorPane(QFrame):
         self._constraint_combo.setStyleSheet(field_qss)
         self._constraint_date_edit.setStyleSheet(date_qss)
         self._notes_edit.setStyleSheet(field_qss)
+        self._add_pred_row_btn.setStyleSheet(btn_qss)
         self._add_row_btn.setStyleSheet(btn_qss)
 
     def _clear_layout(self, layout: QVBoxLayout) -> None:
@@ -355,12 +465,220 @@ class TaskInspectorPane(QFrame):
                     if si.widget():
                         si.widget().deleteLater()
 
+    def _rebuild_predecessor_rows(self, task: Optional[Task], project: Optional[Project]) -> None:
+        pal = get_palette(self.theme)
+        self._pred_table.setRowCount(0)
+
+        if task is None or project is None:
+            self._tabs.setTabText(1, "Predecessors")
+            self._pred_count_lbl.setText(f"0 / {MAX_TASK_PREDECESSORS}")
+            self._pred_empty_hint.setVisible(False)
+            self._add_pred_row_btn.setEnabled(False)
+            self._pred_limit_lbl.setVisible(False)
+            self._pred_table.setFixedHeight(32)
+            return
+
+        deps = task.dependencies
+        dep_count = len(deps)
+        self._tabs.setTabText(1, f"Predecessors ({dep_count})")
+        self._pred_count_lbl.setText(f"{dep_count} / {MAX_TASK_PREDECESSORS}")
+
+        min_rows = max(5, min(MAX_TASK_PREDECESSORS, dep_count))
+        stored_rows = self._pred_row_counts.get(task.id, 5)
+        visible_rows = max(min_rows, min(MAX_TASK_PREDECESSORS, stored_rows))
+        self._pred_row_counts[task.id] = visible_rows
+
+        used_pred_ids = {d.predecessor_id for d in deps}
+        task_name_map = {t.id: t.name for t in project.tasks}
+        candidates = [t for t in project.tasks if t.id != task.id]
+        hpd = max(1.0, float(self._file_settings.hours_per_day or 8.0))
+
+        cell_combo_qss = (
+            f"QComboBox {{ background-color: {pal.surface_alt}; color: {pal.text}; "
+            f"border: 1px solid {pal.border}; border-radius: 3px; padding: 1px 4px; "
+            f"font-size: 11px; font-family: monospace; }}"
+            f"QComboBox:disabled {{ background-color: {pal.ribbon_bg}; color: {pal.muted}; }}"
+        )
+        lag_qss = (
+            f"QLineEdit {{ background-color: {pal.surface_alt}; color: {pal.text}; "
+            f"border: 1px solid {pal.border}; border-radius: 3px; padding: 1px 4px; "
+            f"font-size: 11px; font-family: monospace; }}"
+            f"QLineEdit:disabled {{ background-color: {pal.ribbon_bg}; color: {pal.muted}; }}"
+        )
+
+        self._pred_table.setRowCount(visible_rows)
+        row_h = 30
+        for row_idx in range(visible_rows):
+            self._pred_table.setRowHeight(row_idx, row_h)
+            dep = deps[row_idx] if row_idx < dep_count else None
+            tid = task.id
+            cur_pred_id = dep.predecessor_id if dep is not None else None
+            cur_lt = dep.link_type.value if dep is not None else LinkType.FS.value
+            cur_lag_days = round(dep.lag_minutes / (hpd * 60.0), 2) if dep is not None else 0.0
+
+            # Col 0: ID dropdown
+            id_combo = QComboBox()
+            id_combo.setStyleSheet(cell_combo_qss)
+            id_combo.addItem("—", 0)
+            id_model = id_combo.model()
+            selected_id_idx = 0
+            for ct in candidates:
+                id_combo.addItem(str(ct.id), ct.id)
+                c_idx = id_combo.count() - 1
+                taken = ct.id in used_pred_ids and (dep is None or dep.predecessor_id != ct.id)
+                if taken and hasattr(id_model, "item"):
+                    item = id_model.item(c_idx)
+                    if item is not None:
+                        item.setEnabled(False)
+                if dep is not None and ct.id == dep.predecessor_id:
+                    selected_id_idx = c_idx
+            id_combo.setCurrentIndex(selected_id_idx)
+
+            def _make_id_handler(s_id: int, old_p: Optional[int], c_box: QComboBox, lt_v: str, lg_d: float):
+                def _handler(index: int) -> None:
+                    if self._loading or index < 0:
+                        return
+                    pid = int(c_box.itemData(index) or 0)
+                    if old_p is not None:
+                        if pid <= 0:
+                            self.remove_link_requested.emit(s_id, old_p)
+                        elif pid != old_p:
+                            self.update_link_requested.emit(s_id, old_p, pid, lt_v, lg_d)
+                    elif pid > 0:
+                        self.add_link_requested.emit(s_id, pid, LinkType.FS.value, 0.0)
+                return _handler
+
+            id_combo.activated.connect(_make_id_handler(tid, cur_pred_id, id_combo, cur_lt, cur_lag_days))
+            self._pred_table.setCellWidget(row_idx, 0, id_combo)
+
+            # Col 1: Uneditable autopopulated Task Name
+            pred_name = task_name_map.get(dep.predecessor_id, "") if dep is not None else ""
+            name_lbl = QLabel(pred_name or "—")
+            name_lbl.setToolTip(pred_name)
+            name_lbl.setStyleSheet(
+                f"background: transparent; color: {pal.text if dep is not None else pal.muted}; "
+                f"font-size: 11px; padding: 0 4px;"
+            )
+            self._pred_table.setCellWidget(row_idx, 1, name_lbl)
+
+            # Col 2: Relationship dropdown (full labels in popup, abbreviation only in cell)
+            rel_combo = _AbbrevComboBox()
+            rel_combo.setStyleSheet(cell_combo_qss)
+            rel_combo.setEnabled(dep is not None)
+            for label, val in LINK_TYPE_ITEMS:
+                rel_combo.addItem(label, val)
+            r_idx = rel_combo.findData(cur_lt)
+            if r_idx >= 0:
+                rel_combo.setCurrentIndex(r_idx)
+            if dep is not None:
+                rel_combo.setToolTip(dep.link_type.label)
+                rel_combo.activated.connect(
+                    lambda idx, s_id=tid, p_id=cur_pred_id, cb=rel_combo, lg=cur_lag_days: (
+                        not self._loading
+                        and self.update_link_requested.emit(s_id, p_id, p_id, str(cb.itemData(idx) or "FS"), lg)
+                    )
+                )
+            self._pred_table.setCellWidget(row_idx, 2, rel_combo)
+
+            # Col 3: Lag in days (autopopulates with 0d; negative, zero, or positive)
+            lag_edit = QLineEdit(_format_lag_days(cur_lag_days))
+            lag_edit.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            lag_edit.setStyleSheet(lag_qss)
+            lag_edit.setEnabled(dep is not None)
+            lag_edit.setToolTip("Lag in days (negative, zero, or positive)")
+            if dep is not None:
+                def _make_lag_handler(
+                    s_id: int,
+                    p_id: int,
+                    lt_v: str,
+                    prev_lg: float,
+                    ed: QLineEdit,
+                ):
+                    def _commit() -> None:
+                        if self._loading:
+                            return
+                        parsed = _parse_lag_days(ed.text())
+                        if parsed is None:
+                            ed.setText(_format_lag_days(prev_lg))
+                            return
+                        ed.setText(_format_lag_days(parsed))
+                        if parsed != prev_lg:
+                            self.update_link_requested.emit(s_id, p_id, p_id, lt_v, parsed)
+                    return _commit
+
+                lag_edit.editingFinished.connect(
+                    _make_lag_handler(tid, cur_pred_id, cur_lt, cur_lag_days, lag_edit)
+                )
+            self._pred_table.setCellWidget(row_idx, 3, lag_edit)
+
+            # Col 4: Remove button
+            can_remove = (dep is not None) or (visible_rows > 5)
+            rem_btn = QPushButton("×")
+            rem_btn.setFixedSize(22, 22)
+            rem_btn.setEnabled(can_remove)
+            rem_btn.setCursor(Qt.CursorShape.PointingHandCursor if can_remove else Qt.CursorShape.ArrowCursor)
+            if can_remove:
+                rem_btn.setStyleSheet(
+                    "QPushButton { background: transparent; border: none; color: #DC2626; font-size: 14px; font-weight: 700; padding: 0; }"
+                    "QPushButton:hover { background-color: rgba(220,38,38,0.12); border-radius: 3px; }"
+                )
+            else:
+                rem_btn.setStyleSheet(
+                    f"QPushButton {{ background: transparent; border: none; color: {pal.muted}; font-size: 14px; padding: 0; }}"
+                )
+            rem_btn.setToolTip("Remove predecessor" if dep is not None else ("Remove row" if visible_rows > 5 else "Empty row"))
+            if dep is not None:
+                rem_btn.clicked.connect(lambda _=False, s_id=tid, p_id=cur_pred_id: self.remove_link_requested.emit(s_id, p_id))
+            elif visible_rows > 5:
+                rem_btn.clicked.connect(lambda _=False, t_id=tid, mn=min_rows, vr=visible_rows: self._shrink_predecessor_rows(t_id, mn, vr))
+            self._pred_table.setCellWidget(row_idx, 4, rem_btn)
+
+        hdr_h = max(24, self._pred_table.horizontalHeader().sizeHint().height())
+        self._pred_table.setFixedHeight(hdr_h + visible_rows * row_h + 2)
+        self._pred_empty_hint.setVisible(len(candidates) == 0)
+        can_add_row = visible_rows < MAX_TASK_PREDECESSORS
+        self._add_pred_row_btn.setEnabled(can_add_row)
+        self._pred_limit_lbl.setVisible((dep_count >= MAX_TASK_PREDECESSORS) or (not can_add_row))
+
+    def _on_add_predecessor_row(self) -> None:
+        if self._task_id is None or self._project is None:
+            return
+        task = self._project.get_task(self._task_id)
+        if task is None:
+            return
+        dep_count = len(task.dependencies)
+        min_rows = max(5, min(MAX_TASK_PREDECESSORS, dep_count))
+        current = max(min_rows, self._pred_row_counts.get(task.id, 5))
+        if current >= MAX_TASK_PREDECESSORS:
+            return
+        self._pred_row_counts[task.id] = min(MAX_TASK_PREDECESSORS, current + 1)
+        prev_loading = self._loading
+        self._loading = True
+        try:
+            self._rebuild_predecessor_rows(task, self._project)
+        finally:
+            self._loading = prev_loading
+
+    def _shrink_predecessor_rows(self, task_id: int, min_rows: int, visible_rows: int) -> None:
+        if self._project is None:
+            return
+        task = self._project.get_task(task_id)
+        if task is None:
+            return
+        self._pred_row_counts[task_id] = max(min_rows, visible_rows - 1)
+        prev_loading = self._loading
+        self._loading = True
+        try:
+            self._rebuild_predecessor_rows(task, self._project)
+        finally:
+            self._loading = prev_loading
+
     def _rebuild_resource_rows(self, task: Optional[Task], project: Optional[Project]) -> None:
         pal = get_palette(self.theme)
         self._clear_layout(self._res_rows_layout)
 
         if task is None or project is None:
-            self._tabs.setTabText(1, "Resources")
+            self._tabs.setTabText(2, "Resources")
             self._res_count_lbl.setText(f"0 / {MAX_TASK_RESOURCES}")
             self._res_empty_hint.setVisible(False)
             self._add_row_btn.setEnabled(False)
@@ -369,7 +687,7 @@ class TaskInspectorPane(QFrame):
 
         task_asns = project.task_assignments(task.id)
         asn_count = len(task_asns)
-        self._tabs.setTabText(1, f"Resources ({asn_count})")
+        self._tabs.setTabText(2, f"Resources ({asn_count})")
         self._res_count_lbl.setText(f"{asn_count} / {MAX_TASK_RESOURCES}")
 
         min_rows = max(3, min(MAX_TASK_RESOURCES, asn_count))
@@ -552,7 +870,7 @@ class TaskInspectorPane(QFrame):
                 self._start_val.setText("—")
                 self._finish_val.setText("—")
                 self._slack_val.setText("—")
-                self._clear_layout(self._preds_layout)
+                self._rebuild_predecessor_rows(None, None)
                 self._rebuild_resource_rows(None, None)
                 return
 
@@ -613,43 +931,8 @@ class TaskInspectorPane(QFrame):
             self._start_val.setStyleSheet(f"background: transparent; color: {pal.text}; font-size: 11px; font-family: monospace;")
             self._finish_val.setStyleSheet(f"background: transparent; color: {pal.text}; font-size: 11px; font-family: monospace;")
 
-            # Predecessors
-            self._clear_layout(self._preds_layout)
-            if not task.dependencies:
-                hint = QLabel("Drag from another Gantt bar onto this bar to link.")
-                hint.setWordWrap(True)
-                hint.setStyleSheet(f"background: transparent; color: {pal.muted}; font-size: 11px;")
-                self._preds_layout.addWidget(hint)
-            else:
-                for dep in task.dependencies:
-                    row_w = QWidget()
-                    row_w.setStyleSheet("background: transparent;")
-                    rh = QHBoxLayout(row_w)
-                    rh.setContentsMargins(0, 0, 0, 0)
-                    rh.setSpacing(6)
-                    lag_str = ""
-                    if dep.lag_minutes:
-                        lag_txt = format_duration_minutes(
-                            abs(dep.lag_minutes),
-                            file_settings.duration_unit,
-                            file_settings.hours_per_day,
-                            file_settings.days_per_week,
-                        )
-                        lag_str = f" ({'+' if dep.lag_minutes > 0 else '-'}{lag_txt})"
-                    lbl = QLabel(f"#{dep.predecessor_id} · {dep.link_type.value}{lag_str}")
-                    lbl.setStyleSheet(f"background: transparent; color: {pal.text}; font-size: 11px; font-family: monospace;")
-                    rem = QPushButton("Remove")
-                    rem.setCursor(Qt.CursorShape.PointingHandCursor)
-                    rem.setStyleSheet(
-                        "QPushButton { background: transparent; border: none; color: #DC2626; font-size: 11px; padding: 1px 2px; }"
-                        "QPushButton:hover { text-decoration: underline; }"
-                    )
-                    pid = dep.predecessor_id
-                    tid = task.id
-                    rem.clicked.connect(lambda _=False, s=tid, p=pid: self.remove_link_requested.emit(s, p))
-                    rh.addWidget(lbl, 1)
-                    rh.addWidget(rem, 0)
-                    self._preds_layout.addWidget(row_w)
+            # Predecessors tab table (5 rows initially, + Add Row, hard cap 30)
+            self._rebuild_predecessor_rows(task, project)
 
             # Resources tab rows (3 rows initially, + Add Row, hard cap 30)
             self._rebuild_resource_rows(task, project)

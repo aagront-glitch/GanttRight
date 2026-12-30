@@ -105,16 +105,16 @@ const SCHEDULING_TOPICS: HelpTopic[] = [
   {
     id: 'sched_links',
     section: 'scheduling',
-    title: 'Dependency types & lag / lead',
-    body: 'FS (Finish-to-Start), SS (Start-to-Start), FF (Finish-to-Finish), and SF (Start-to-Finish). Enter positive lag (e.g. 2FS+1d) to delay or negative lead (e.g. 2FS-1d) to overlap.',
-    keywords: 'dependency predecessor fs ss ff sf lag lead link',
+    title: 'Dependency types & lag / lead (Predecessors tab)',
+    body: 'Use the Predecessors tab (5 initial rows, up to 30) to link tasks by ID with Finish-to-Start (FS), Start-to-Start (SS), Finish-to-Finish (FF), or Start-to-Finish (SF). Lag defaults to 0d and accepts negative, zero, or positive days.',
+    keywords: 'dependency predecessor fs ss ff sf lag lead link tab table',
   },
   {
     id: 'sched_constraints',
     section: 'scheduling',
-    title: 'Task constraints (all 8 types)',
-    body: 'Supports As Soon As Possible (ASAP), As Late As Possible (ALAP), Must Start On (MSO), Must Finish On (MFO), Start No Earlier Than (SNET), Start No Later Than (SNLT), Finish No Earlier Than (FNET), and Finish No Later Than (FNLT).',
-    keywords: 'constraint as soon as possible as late as possible must start finish earlier later asap alap mso mfo snet snlt fnet fnlt',
+    title: 'Task constraints & Constraint Date (all 8 types)',
+    body: 'Supports As Soon As Possible (ASAP), As Late As Possible (ALAP), Must Start On (MSO), Must Finish On (MFO), Start No Earlier Than (SNET), Start No Later Than (SNLT), Finish No Earlier Than (FNET), and Finish No Later Than (FNLT). Constraint Date is disabled for ASAP/ALAP and editable for all other constraints.',
+    keywords: 'constraint date as soon as possible as late as possible must start finish earlier later asap alap mso mfo snet snlt fnet fnlt',
   },
   {
     id: 'sched_undo',
@@ -554,7 +554,7 @@ export function HelpPanel({
                     GanttRight 1.1 (Latest Baselined Release)
                   </div>
                   <p className="text-xs" style={{ color: tokens.muted }}>
-                    Direct binary `.mpp` import on Web &amp; Linux (MPP14+ zero-Java native reader + optional MPXJ for Project 98–2007), multi-level grouped undo for complex leveling runs, and this interactive Help Center.
+                    Direct binary `.mpp` import on Web &amp; Linux (MPP14+ zero-Java native reader + optional MPXJ for Project 98–2007), spelled-out task constraints with Constraint Date toggling, tabbed Task Information (General, Predecessors table 5–30 rows, Resources rows 3–30 rows), multi-level grouped undo for complex leveling runs, and this interactive Help Center.
                   </p>
                 </div>
                 <div

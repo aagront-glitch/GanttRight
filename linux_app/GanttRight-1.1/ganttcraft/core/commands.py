@@ -294,6 +294,55 @@ class RemoveDependencyCommand(Command):
             succ.dependencies.append(self._removed)
 
 
+class EditDependencyCommand(Command):
+    def __init__(
+        self,
+        successor_id: int,
+        old_predecessor_id: int,
+        new_predecessor_id: Optional[int] = None,
+        new_link_type: Any = None,
+        new_lag_minutes: Optional[int] = None,
+    ) -> None:
+        self.successor_id = successor_id
+        self.old_predecessor_id = old_predecessor_id
+        self.new_predecessor_id = new_predecessor_id
+        self.new_link_type = new_link_type
+        self.new_lag_minutes = new_lag_minutes
+        self._old_dep: Optional[Dependency] = None
+        self._index: int = -1
+        self.description = f"Edit predecessor on task {successor_id}"
+
+    def execute(self, project: Project) -> None:
+        succ = project.get_task(self.successor_id)
+        if succ is None:
+            return
+        for idx, d in enumerate(succ.dependencies):
+            if d.predecessor_id == self.old_predecessor_id:
+                self._old_dep = Dependency(
+                    predecessor_id=d.predecessor_id,
+                    link_type=d.link_type,
+                    lag_minutes=d.lag_minutes,
+                )
+                self._index = idx
+                succ.dependencies[idx] = Dependency(
+                    predecessor_id=self.new_predecessor_id if self.new_predecessor_id is not None else d.predecessor_id,
+                    link_type=self.new_link_type if self.new_link_type is not None else d.link_type,
+                    lag_minutes=self.new_lag_minutes if self.new_lag_minutes is not None else d.lag_minutes,
+                )
+                break
+
+    def undo(self, project: Project) -> None:
+        succ = project.get_task(self.successor_id)
+        if succ is None or self._old_dep is None:
+            return
+        target_pred = self.new_predecessor_id if self.new_predecessor_id is not None else self.old_predecessor_id
+        for idx, d in enumerate(succ.dependencies):
+            if d.predecessor_id == target_pred:
+                succ.dependencies[idx] = self._old_dep
+                return
+        succ.dependencies.insert(max(0, min(self._index, len(succ.dependencies))), self._old_dep)
+
+
 class AddResourceCommand(Command):
     def __init__(self, resource: Resource) -> None:
         self.resource = resource

@@ -231,15 +231,17 @@ class HelpDialog(QDialog):
         layout.setSpacing(10)
         for heading, text in (
             (
-                "Dependencies & Lag / Lead",
-                "Supports Finish-to-Start (FS), Start-to-Start (SS), Finish-to-Finish (FF), and Start-to-Finish (SF) "
-                "with positive lag (delay) and negative lead (overlap).",
+                "Dependencies & Lag / Lead (Predecessors Tab)",
+                "Use the Predecessors tab table (5 initial rows, up to 30) to select a task ID, auto-populate "
+                "Task Name, choose Finish-to-Start (FS), Start-to-Start (SS), Finish-to-Finish (FF), or "
+                "Start-to-Finish (SF), and enter negative, zero, or positive lag days (default 0d).",
             ),
             (
-                "Task Constraints",
+                "Task Constraints & Constraint Date",
                 "Supports As Soon As Possible (ASAP), As Late As Possible (ALAP), Must Start On (MSO), "
                 "Must Finish On (MFO), Start No Earlier Than (SNET), Start No Later Than (SNLT), "
-                "Finish No Earlier Than (FNET), and Finish No Later Than (FNLT).",
+                "Finish No Earlier Than (FNET), and Finish No Later Than (FNLT). Constraint Date is disabled "
+                "for ASAP/ALAP and editable for all other constraint types.",
             ),
             (
                 "Grouped Multi-Level Undo for Leveling",
@@ -335,7 +337,9 @@ class HelpDialog(QDialog):
             (
                 "GanttRight 1.1 (Latest Baselined Release)",
                 "Direct binary .mpp import on both Web & Linux (native zero-Java MPP14+ reader + optional MPXJ for "
-                "Project 98–2007), multi-level grouped undo for complex leveling runs, and this interactive Help Center.",
+                "Project 98–2007), spelled-out task constraints with Constraint Date toggling, tabbed Task Information "
+                "(General, Predecessors table 5–30 rows, Resources rows 3–30 rows), multi-level grouped undo for "
+                "complex leveling runs, and this interactive Help Center.",
             ),
             (
                 "GanttRight 1.0 (Previous Baselined Release)",

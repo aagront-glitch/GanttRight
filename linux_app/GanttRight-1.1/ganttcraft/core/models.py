@@ -9,6 +9,7 @@ from typing import Dict, List, Optional
 
 BASELINE_SLOT_COUNT = 10  # 0 = Main Baseline, 1..9 = Baseline 1..9
 MAX_TASK_RESOURCES = 30  # Maximum resources assignable to a single task via Task Information
+MAX_TASK_PREDECESSORS = 30  # Maximum predecessors assignable to a single task via Task Information
 
 
 def get_baseline_label(slot: int) -> str:
@@ -40,6 +41,19 @@ class LinkType(str, Enum):
     SS = "SS"  # Start-to-Start
     FF = "FF"  # Finish-to-Finish
     SF = "SF"  # Start-to-Finish
+
+    @property
+    def label(self) -> str:
+        """Spelled-out display name with abbreviation in parentheses."""
+        return LINK_TYPE_LABELS[self]
+
+
+LINK_TYPE_LABELS: Dict[LinkType, str] = {
+    LinkType.FS: "Finish-to-Start (FS)",
+    LinkType.SS: "Start-to-Start (SS)",
+    LinkType.FF: "Finish-to-Finish (FF)",
+    LinkType.SF: "Start-to-Finish (SF)",
+}
 
 
 class ConstraintType(str, Enum):

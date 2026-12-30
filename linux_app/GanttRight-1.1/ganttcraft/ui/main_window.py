@@ -43,11 +43,13 @@ from ..core.commands import (
     CommandStack,
     DeleteTaskCommand,
     EditAssignmentCommand,
+    EditDependencyCommand,
     EditTaskFieldCommand,
     RemoveAssignmentCommand,
     RemoveDependencyCommand,
 )
 from ..core.models import (
+    MAX_TASK_PREDECESSORS,
     MAX_TASK_RESOURCES,
     Assignment,
     ConstraintType,
@@ -267,6 +269,8 @@ class MainWindow(QMainWindow):
         pane = TaskInspectorPane(self.config.theme)
         pane.field_edited.connect(self._on_inspector_field_edited)
         pane.duration_edited.connect(self._on_inspector_duration_edited)
+        pane.add_link_requested.connect(self._on_inspector_add_link)
+        pane.update_link_requested.connect(self._on_inspector_update_link)
         pane.remove_link_requested.connect(self._on_inspector_remove_link)
         pane.assign_resource_requested.connect(self._on_inspector_assign_resource)
         pane.update_assignment_requested.connect(self._on_inspector_update_assignment)
@@ -300,6 +304,71 @@ class MainWindow(QMainWindow):
             self.commands.push(EditTaskFieldCommand(task_id, "duration_minutes", mins), self.project)
         if task.milestone != is_milestone:
             self.commands.push(EditTaskFieldCommand(task_id, "milestone", is_milestone), self.project)
+        self.refresh_all()
+
+    def _on_inspector_add_link(self, succ_id: int, pred_id: int, link_type_val: str, lag_days: float) -> None:
+        if succ_id == pred_id:
+            return
+        succ = self.project.get_task(succ_id)
+        if succ is None or any(d.predecessor_id == pred_id for d in succ.dependencies):
+            return
+        if len(succ.dependencies) >= MAX_TASK_PREDECESSORS:
+            self.statusBar().showMessage(
+                f"Maximum of {MAX_TASK_PREDECESSORS} predecessors per task reached.", 4000
+            )
+            return
+        try:
+            lt = LinkType(link_type_val)
+        except ValueError:
+            lt = LinkType.FS
+        hpd = max(1.0, float(self.config.file_settings.hours_per_day or 8.0))
+        lag_mins = int(round(lag_days * hpd * 60.0))
+        self.commands.push(
+            AddDependencyCommand(succ_id, Dependency(predecessor_id=pred_id, link_type=lt, lag_minutes=lag_mins)),
+            self.project,
+        )
+        self.refresh_all()
+
+    def _on_inspector_update_link(
+        self,
+        succ_id: int,
+        old_pred_id: int,
+        new_pred_id: int,
+        link_type_val: str,
+        lag_days: float,
+    ) -> None:
+        succ = self.project.get_task(succ_id)
+        if succ is None or new_pred_id == succ_id:
+            return
+        prev = next((d for d in succ.dependencies if d.predecessor_id == old_pred_id), None)
+        if prev is None:
+            return
+        if new_pred_id != old_pred_id and any(d.predecessor_id == new_pred_id for d in succ.dependencies):
+            self.statusBar().showMessage(f"Task #{new_pred_id} is already a predecessor.", 3500)
+            self.refresh_all()
+            return
+        try:
+            lt = LinkType(link_type_val)
+        except ValueError:
+            lt = prev.link_type
+        hpd = max(1.0, float(self.config.file_settings.hours_per_day or 8.0))
+        lag_mins = int(round(lag_days * hpd * 60.0))
+        if (
+            prev.predecessor_id == new_pred_id
+            and prev.link_type == lt
+            and prev.lag_minutes == lag_mins
+        ):
+            return
+        self.commands.push(
+            EditDependencyCommand(
+                successor_id=succ_id,
+                old_predecessor_id=old_pred_id,
+                new_predecessor_id=new_pred_id,
+                new_link_type=lt,
+                new_lag_minutes=lag_mins,
+            ),
+            self.project,
+        )
         self.refresh_all()
 
     def _on_inspector_remove_link(self, succ_id: int, pred_id: int) -> None:

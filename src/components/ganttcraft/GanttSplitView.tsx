@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Plus, X } from 'lucide-react';
 import {
   addWorkingDaysToDate,
   fmtShortDate,
@@ -14,6 +14,8 @@ import {
   durationUnitSuffix,
   formatConstraintLabel,
   formatDuration,
+  LINK_TYPE_LABELS,
+  MAX_TASK_PREDECESSORS,
   MAX_TASK_RESOURCES,
   resolveTableFontCss,
   unitToDays,
@@ -38,6 +40,11 @@ interface GanttSplitViewProps {
   onSelectTask: (id: number) => void;
   onEditTask: (id: number, patch: Partial<TaskItem>) => void;
   onAddLink: (predId: number, succId: number, linkType: LinkType, lagDays?: number) => void;
+  onUpdateLink: (
+    succId: number,
+    oldPredId: number,
+    patch: { predecessorId?: number; linkType?: LinkType; lagDays?: number }
+  ) => void;
   onRemoveLink: (succId: number, predId: number) => void;
   onAssignResource: (taskId: number, resourceId: number, units: number) => void;
   onUpdateAssignment: (assignmentId: number, patch: { resourceId?: number; units?: number }) => void;
@@ -45,6 +52,89 @@ interface GanttSplitViewProps {
 }
 
 const HEADER_H = 44;
+
+function formatLagDays(lagDays: number): string {
+  const clean = Number.isFinite(lagDays) ? Math.round(lagDays * 100) / 100 : 0;
+  return `${clean === 0 ? 0 : clean}d`;
+}
+
+function parseLagDays(raw: string): number | null {
+  const cleaned = raw.trim().replace(/d(ays?)?$/i, '').trim();
+  if (cleaned === '') return 0;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? Math.round(num * 100) / 100 : null;
+}
+
+function LagInput({
+  valueDays,
+  disabled,
+  tokens,
+  ariaLabel,
+  onCommit,
+}: {
+  valueDays: number;
+  disabled: boolean;
+  tokens: ThemeTokens;
+  ariaLabel: string;
+  onCommit: (days: number) => void;
+}) {
+  const [draft, setDraft] = useState(formatLagDays(valueDays));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(formatLagDays(valueDays));
+    }
+  }, [valueDays, focused]);
+
+  const commit = () => {
+    const parsed = parseLagDays(draft);
+    if (parsed !== null) {
+      setDraft(formatLagDays(parsed));
+      if (parsed !== valueDays) {
+        onCommit(parsed);
+      }
+    } else {
+      setDraft(formatLagDays(valueDays));
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={ariaLabel}
+      disabled={disabled}
+      value={disabled ? '0d' : draft}
+      onFocus={() => {
+        setFocused(true);
+        setDraft(String(valueDays === 0 ? 0 : Math.round(valueDays * 100) / 100));
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        setFocused(false);
+        commit();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          (e.target as HTMLInputElement).blur();
+        } else if (e.key === 'Escape') {
+          setDraft(formatLagDays(valueDays));
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      className={`w-full px-1.5 py-1 border rounded font-mono text-[11px] tabular-nums text-right ${
+        disabled ? 'opacity-45 cursor-not-allowed' : ''
+      }`}
+      style={{
+        borderColor: tokens.border,
+        background: disabled ? tokens.ribbonBg : tokens.surfaceAlt,
+        color: disabled ? tokens.muted : tokens.text,
+      }}
+      title="Lag in days (negative, zero, or positive)"
+    />
+  );
+}
 
 export function GanttSplitView({
   project,
@@ -57,6 +147,7 @@ export function GanttSplitView({
   onSelectTask,
   onEditTask,
   onAddLink,
+  onUpdateLink,
   onRemoveLink,
   onAssignResource,
   onUpdateAssignment,
@@ -64,7 +155,8 @@ export function GanttSplitView({
 }: GanttSplitViewProps) {
   const [dragPredId, setDragPredId] = useState<number | null>(null);
   const [dragPoint, setDragPoint] = useState<{ x: number; y: number } | null>(null);
-  const [inspectorTab, setInspectorTab] = useState<'general' | 'resources'>('general');
+  const [inspectorTab, setInspectorTab] = useState<'general' | 'predecessors' | 'resources'>('general');
+  const [predecessorRowCounts, setPredecessorRowCounts] = useState<Record<number, number>>({});
   const [resourceRowCounts, setResourceRowCounts] = useState<Record<number, number>>({});
   const svgRef = useRef<SVGSVGElement | null>(null);
 
@@ -861,6 +953,18 @@ export function GanttSplitView({
 
       {/* Collapsible Task Inspector Pane */}
       {showInspector && selectedTask && (() => {
+        const taskDeps = selectedTask.dependencies;
+        const minPredRows = Math.max(5, Math.min(MAX_TASK_PREDECESSORS, taskDeps.length));
+        const visiblePredRows = Math.max(
+          minPredRows,
+          Math.min(MAX_TASK_PREDECESSORS, predecessorRowCounts[selectedTask.id] ?? 5)
+        );
+        const usedPredIds = new Set(taskDeps.map((d) => d.predecessorId));
+        const canAddPredRow = visiblePredRows < MAX_TASK_PREDECESSORS;
+        const atPredCap = taskDeps.length >= MAX_TASK_PREDECESSORS;
+        const taskNameById = new Map(project.tasks.map((t) => [t.id, t.name]));
+        const candidateTasks = project.tasks.filter((t) => t.id !== selectedTask.id);
+
         const taskAssignments = project.assignments.filter((a) => a.taskId === selectedTask.id);
         const minRows = Math.max(3, Math.min(MAX_TASK_RESOURCES, taskAssignments.length));
         const visibleRows = Math.max(
@@ -873,7 +977,7 @@ export function GanttSplitView({
 
         return (
           <aside
-            className="w-80 shrink-0 border-l flex flex-col overflow-hidden"
+            className="w-[410px] max-w-[46vw] shrink-0 border-l flex flex-col overflow-hidden"
             style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
           >
             {/* Pinned Task Header */}
@@ -893,6 +997,7 @@ export function GanttSplitView({
             >
               {([
                 { id: 'general' as const, label: 'General' },
+                { id: 'predecessors' as const, label: `Predecessors (${taskDeps.length})` },
                 { id: 'resources' as const, label: `Resources (${taskAssignments.length})` },
               ]).map((tab) => {
                 const active = inspectorTab === tab.id;
@@ -903,7 +1008,7 @@ export function GanttSplitView({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setInspectorTab(tab.id)}
-                    className="px-3 py-2 cursor-pointer transition-colors border-b-2 -mb-px"
+                    className="px-3 py-2 cursor-pointer transition-colors border-b-2 -mb-px whitespace-nowrap"
                     style={{
                       borderColor: active ? tokens.accent : 'transparent',
                       color: active ? tokens.accent : tokens.muted,
@@ -1053,31 +1158,6 @@ export function GanttSplitView({
                   </div>
                 </div>
 
-                <div className="pt-2 border-t space-y-1.5" style={{ borderColor: tokens.border }}>
-                  <div className="font-semibold">Predecessors</div>
-                  {selectedTask.dependencies.length === 0 ? (
-                    <div className="text-[11px]" style={{ color: tokens.muted }}>
-                      Drag from another Gantt bar onto this bar to link.
-                    </div>
-                  ) : (
-                    selectedTask.dependencies.map((d) => (
-                      <div key={d.predecessorId} className="flex items-center justify-between text-[11px]">
-                        <span className="font-mono">
-                          #{d.predecessorId} · {d.linkType}
-                          {d.lagDays ? ` (${d.lagDays > 0 ? '+' : ''}${d.lagDays}d)` : ''}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onRemoveLink(selectedTask.id, d.predecessorId)}
-                          className="text-red-600 hover:underline cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </div>
-
                 <label className="block space-y-1 pt-2 border-t" style={{ borderColor: tokens.border }}>
                   <span style={{ color: tokens.muted }}>Notes</span>
                   <textarea
@@ -1088,6 +1168,215 @@ export function GanttSplitView({
                     style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
                   />
                 </label>
+              </div>
+            ) : inspectorTab === 'predecessors' ? (
+              <div className="flex-1 overflow-auto p-3 flex flex-col gap-2.5 text-xs">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="text-[11px]" style={{ color: tokens.muted }}>
+                    Link predecessor tasks and set lag in days.
+                  </span>
+                  <span className="text-[11px] font-mono tabular-nums" style={{ color: tokens.muted }}>
+                    {taskDeps.length} / {MAX_TASK_PREDECESSORS}
+                  </span>
+                </div>
+
+                <div className="border rounded overflow-hidden" style={{ borderColor: tokens.border }}>
+                  <table className="w-full table-fixed border-collapse text-[11px]">
+                    <thead>
+                      <tr
+                        className="border-b text-left"
+                        style={{ background: tokens.surfaceAlt, borderColor: tokens.border, color: tokens.muted }}
+                      >
+                        <th className="py-1.5 px-1.5 font-semibold w-[56px]">ID</th>
+                        <th className="py-1.5 px-1.5 font-semibold">Task Name</th>
+                        <th className="py-1.5 px-1.5 font-semibold w-[60px]">Type</th>
+                        <th className="py-1.5 px-1.5 font-semibold w-[58px] text-right">Lag</th>
+                        <th className="py-1.5 px-0.5 w-[24px]" aria-label="Remove" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Array.from({ length: visiblePredRows }, (_, idx) => {
+                        const dep = taskDeps[idx];
+                        const predName = dep ? (taskNameById.get(dep.predecessorId) ?? '') : '';
+                        const canRemoveRow = Boolean(dep) || visiblePredRows > 5;
+                        return (
+                          <tr
+                            key={dep ? `dep-${dep.predecessorId}` : `pred-empty-${idx}`}
+                            className="border-b last:border-b-0"
+                            style={{ borderColor: tokens.border }}
+                          >
+                            {/* Col 1: ID pulldown */}
+                            <td className="p-1 align-middle">
+                              <select
+                                aria-label={`Predecessor ID row ${idx + 1}`}
+                                value={dep ? String(dep.predecessorId) : ''}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  const pid = Number(val);
+                                  if (dep) {
+                                    if (!val || pid <= 0) {
+                                      onRemoveLink(selectedTask.id, dep.predecessorId);
+                                    } else if (pid !== dep.predecessorId) {
+                                      onUpdateLink(selectedTask.id, dep.predecessorId, { predecessorId: pid });
+                                    }
+                                  } else if (pid > 0) {
+                                    onAddLink(pid, selectedTask.id, 'FS', 0);
+                                  }
+                                }}
+                                className="w-full px-1 py-1 border rounded font-mono text-[11px]"
+                                style={{
+                                  borderColor: tokens.border,
+                                  background: tokens.surfaceAlt,
+                                  color: dep ? tokens.text : tokens.muted,
+                                }}
+                              >
+                                <option value="">—</option>
+                                {candidateTasks.map((ct) => {
+                                  const takenElsewhere =
+                                    usedPredIds.has(ct.id) && (!dep || dep.predecessorId !== ct.id);
+                                  return (
+                                    <option key={ct.id} value={ct.id} disabled={takenElsewhere}>
+                                      {ct.id}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            </td>
+
+                            {/* Col 2: Read-only Task Name autopopulated from ID */}
+                            <td className="px-1.5 py-1 align-middle overflow-hidden">
+                              <div
+                                className="truncate text-[11px]"
+                                style={{ color: dep ? tokens.text : tokens.muted }}
+                                title={predName || undefined}
+                              >
+                                {predName || '—'}
+                              </div>
+                            </td>
+
+                            {/* Col 3: Relationship dropdown (full label in menu, abbreviation only in cell) */}
+                            <td className="p-1 align-middle">
+                              <div
+                                className={`relative border rounded flex items-center justify-between px-1.5 py-1 font-mono text-[11px] ${
+                                  dep ? '' : 'opacity-45'
+                                }`}
+                                style={{
+                                  borderColor: tokens.border,
+                                  background: dep ? tokens.surfaceAlt : tokens.ribbonBg,
+                                  color: dep ? tokens.text : tokens.muted,
+                                }}
+                              >
+                                <span className="pointer-events-none select-none">
+                                  {dep ? dep.linkType : 'FS'}
+                                </span>
+                                <ChevronDown className="w-3 h-3 shrink-0 pointer-events-none opacity-70" />
+                                <select
+                                  aria-label={`Relationship row ${idx + 1}`}
+                                  disabled={!dep}
+                                  value={dep ? dep.linkType : 'FS'}
+                                  onChange={(e) => {
+                                    if (!dep) return;
+                                    onUpdateLink(selectedTask.id, dep.predecessorId, {
+                                      linkType: e.target.value as LinkType,
+                                    });
+                                  }}
+                                  className={`absolute inset-0 w-full h-full opacity-0 ${
+                                    dep ? 'cursor-pointer' : 'cursor-not-allowed'
+                                  }`}
+                                  title={dep ? LINK_TYPE_LABELS[dep.linkType] : 'Select a task ID first'}
+                                >
+                                  {(['FS', 'SS', 'FF', 'SF'] as LinkType[]).map((lt) => (
+                                    <option key={lt} value={lt}>
+                                      {LINK_TYPE_LABELS[lt]}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </td>
+
+                            {/* Col 4: Lag in days (autopopulates with 0d; negative, zero, or positive) */}
+                            <td className="p-1 align-middle">
+                              <LagInput
+                                valueDays={dep ? dep.lagDays : 0}
+                                disabled={!dep}
+                                tokens={tokens}
+                                ariaLabel={`Lag days row ${idx + 1}`}
+                                onCommit={(days) => {
+                                  if (!dep) return;
+                                  onUpdateLink(selectedTask.id, dep.predecessorId, { lagDays: days });
+                                }}
+                              />
+                            </td>
+
+                            {/* Remove button */}
+                            <td className="p-0.5 align-middle text-center">
+                              <button
+                                type="button"
+                                aria-label={dep ? `Remove predecessor row ${idx + 1}` : `Remove empty predecessor row ${idx + 1}`}
+                                disabled={!canRemoveRow}
+                                onClick={() => {
+                                  if (dep) {
+                                    onRemoveLink(selectedTask.id, dep.predecessorId);
+                                  } else if (visiblePredRows > 5) {
+                                    setPredecessorRowCounts((prev) => ({
+                                      ...prev,
+                                      [selectedTask.id]: Math.max(minPredRows, visiblePredRows - 1),
+                                    }));
+                                  }
+                                }}
+                                className={`p-0.5 rounded inline-flex items-center justify-center ${
+                                  canRemoveRow
+                                    ? 'cursor-pointer hover:bg-red-500/10 text-red-600'
+                                    : 'opacity-25 cursor-not-allowed'
+                                }`}
+                                style={canRemoveRow ? undefined : { color: tokens.muted }}
+                                title={dep ? 'Remove predecessor' : visiblePredRows > 5 ? 'Remove row' : 'Empty row'}
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {candidateTasks.length === 0 && (
+                  <div className="text-[11px] px-0.5" style={{ color: tokens.muted }}>
+                    Add another task to create predecessor links.
+                  </div>
+                )}
+
+                <div className="pt-2 border-t space-y-1.5" style={{ borderColor: tokens.border }}>
+                  <button
+                    type="button"
+                    disabled={!canAddPredRow}
+                    onClick={() => {
+                      if (!canAddPredRow) return;
+                      setPredecessorRowCounts((prev) => ({
+                        ...prev,
+                        [selectedTask.id]: Math.min(MAX_TASK_PREDECESSORS, visiblePredRows + 1),
+                      }));
+                    }}
+                    className={`w-full flex items-center justify-center gap-1.5 px-3 py-1.5 border rounded text-xs font-medium ${
+                      canAddPredRow ? 'cursor-pointer hover:opacity-90' : 'opacity-50 cursor-not-allowed'
+                    }`}
+                    style={{
+                      borderColor: tokens.border,
+                      background: canAddPredRow ? tokens.surfaceAlt : tokens.ribbonBg,
+                      color: canAddPredRow ? tokens.text : tokens.muted,
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Row
+                  </button>
+                  {(atPredCap || !canAddPredRow) && (
+                    <div className="text-[11px] text-center" style={{ color: tokens.muted }}>
+                      Maximum of {MAX_TASK_PREDECESSORS} predecessors per task reached.
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="flex-1 overflow-auto p-3.5 flex flex-col gap-3 text-xs">

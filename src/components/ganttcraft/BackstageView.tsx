@@ -441,7 +441,7 @@ export function BackstageView({
               <div>
                 <h1 className="text-xl font-bold">Linux PyQt6 Source Tree ({BASELINED_LINUX_RELEASE.label} — Baselined)</h1>
                 <p className="text-xs mt-0.5" style={{ color: tokens.muted }}>
-                  Latest baselined release (`18/18` Python tests passing). Packaged cleanly without any nested `.zip` archive.
+                  Latest baselined release (`20/20` Python tests passing). Packaged cleanly without any nested `.zip` archive.
                 </p>
               </div>
               <button

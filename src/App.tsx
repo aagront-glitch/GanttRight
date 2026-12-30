@@ -28,6 +28,7 @@ import {
   createDefaultFileSettings,
   createDefaultRibbon,
   getBaselineLabel,
+  MAX_TASK_PREDECESSORS,
   MAX_TASK_RESOURCES,
   THEME_TOKENS,
   type AppSettings,
@@ -325,6 +326,10 @@ export default function App() {
     if (predId === succId) return;
     const succ = project.tasks.find((t) => t.id === succId);
     if (!succ || succ.dependencies.some((d) => d.predecessorId === predId)) return;
+    if (succ.dependencies.length >= MAX_TASK_PREDECESSORS) {
+      notify(`Maximum of ${MAX_TASK_PREDECESSORS} predecessors per task reached`);
+      return;
+    }
     execCommand({
       label: `Link #${predId} → #${succId}`,
       apply: (p) => ({
@@ -345,6 +350,64 @@ export default function App() {
       }),
     });
     notify(`Linked task #${predId} → #${succId} (${linkType})`);
+  };
+
+  const handleUpdateLink = (
+    succId: number,
+    oldPredId: number,
+    patch: { predecessorId?: number; linkType?: LinkType; lagDays?: number }
+  ) => {
+    const succ = project.tasks.find((t) => t.id === succId);
+    if (!succ) return;
+    const idx = succ.dependencies.findIndex((d) => d.predecessorId === oldPredId);
+    if (idx < 0) return;
+    const prev = succ.dependencies[idx];
+    const nextPredId = patch.predecessorId ?? prev.predecessorId;
+    if (nextPredId === succId) return;
+    if (
+      nextPredId !== oldPredId &&
+      succ.dependencies.some((d) => d.predecessorId === nextPredId)
+    ) {
+      notify(`Task #${nextPredId} is already a predecessor`);
+      return;
+    }
+    const nextDep = {
+      predecessorId: nextPredId,
+      linkType: patch.linkType ?? prev.linkType,
+      lagDays: patch.lagDays !== undefined && Number.isFinite(patch.lagDays)
+        ? Math.round(patch.lagDays * 100) / 100
+        : prev.lagDays,
+    };
+    if (
+      nextDep.predecessorId === prev.predecessorId &&
+      nextDep.linkType === prev.linkType &&
+      nextDep.lagDays === prev.lagDays
+    ) {
+      return;
+    }
+    execCommand({
+      label: `Edit predecessor #${prev.predecessorId} on #${succId}`,
+      apply: (p) => ({
+        ...p,
+        tasks: p.tasks.map((t) => {
+          if (t.id !== succId) return t;
+          const nextDeps = t.dependencies.map((d) =>
+            d.predecessorId === oldPredId ? nextDep : d
+          );
+          return { ...t, dependencies: nextDeps };
+        }),
+      }),
+      revert: (p) => ({
+        ...p,
+        tasks: p.tasks.map((t) => {
+          if (t.id !== succId) return t;
+          const nextDeps = t.dependencies.map((d) =>
+            d.predecessorId === nextDep.predecessorId ? prev : d
+          );
+          return { ...t, dependencies: nextDeps };
+        }),
+      }),
+    });
   };
 
   const handleRemoveLink = (succId: number, predId: number) => {
@@ -921,6 +984,7 @@ export default function App() {
           onSelectTask={setSelectedTaskId}
           onEditTask={handleEditTask}
           onAddLink={handleAddLink}
+          onUpdateLink={handleUpdateLink}
           onRemoveLink={handleRemoveLink}
           onAssignResource={handleAssignResource}
           onUpdateAssignment={handleUpdateAssignment}
