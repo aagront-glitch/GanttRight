@@ -15,7 +15,9 @@ import {
   FileSpreadsheet,
   FolderTree,
   GitBranch,
+  HelpCircle,
   Highlighter,
+  History,
   IndentDecrease,
   IndentIncrease,
   Info,
@@ -137,6 +139,10 @@ export function RibbonIcon({ id, className }: { id: string; className?: string }
     case 'export_xml':
     case 'export_csv':
       return <FileDown className={cls} aria-hidden="true" />;
+    case 'open_help':
+      return <HelpCircle className={cls} aria-hidden="true" />;
+    case 'open_history':
+      return <History className={cls} aria-hidden="true" />;
     case 'open_shortcuts':
       return <Keyboard className={cls} aria-hidden="true" />;
     default:

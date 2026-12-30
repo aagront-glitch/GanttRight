@@ -19,6 +19,7 @@ interface BackstageViewProps {
   onRestoreLocal: () => void;
   onSaveJson: (customTitle?: string) => void;
   onImportXml: (xmlText: string) => void;
+  onImportMpp: (bytes: ArrayBuffer, filename: string) => void;
   onImportJson: (jsonText: string) => void;
   onExportXml: (customTitle?: string) => void;
   onExportCsv: (customTitle?: string) => void;
@@ -61,6 +62,7 @@ export function BackstageView({
   onRestoreLocal,
   onSaveJson,
   onImportXml,
+  onImportMpp,
   onImportJson,
   onExportXml,
   onExportCsv,
@@ -87,10 +89,21 @@ export function BackstageView({
   const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const lower = file.name.toLowerCase();
     const reader = new FileReader();
+    if (lower.endsWith('.mpp')) {
+      reader.onload = () => {
+        if (reader.result instanceof ArrayBuffer) {
+          onImportMpp(reader.result, file.name);
+        }
+        onClose();
+      };
+      reader.readAsArrayBuffer(file);
+      return;
+    }
     reader.onload = () => {
       const content = String(reader.result ?? '');
-      if (file.name.toLowerCase().endsWith('.json')) {
+      if (lower.endsWith('.json')) {
         onImportJson(content);
       } else {
         onImportXml(content);
@@ -215,7 +228,7 @@ export function BackstageView({
             <div>
               <h1 className="text-2xl font-bold">Open Project</h1>
               <p className="text-sm mt-1" style={{ color: tokens.muted }}>
-                Import a GanttRight project file (`.gantt.json`) or any MSPDI `.xml` file directly into the live scheduler. For legacy `.mpx` files, use the exported Linux desktop app (`ganttcraft/io/mpx.py`).
+                Import a Microsoft Project <strong>.mpp</strong> (Project 2010–365 / MPP14+), MS Project 2007 <strong>.xml</strong> (mspdi_pj12), or GanttRight <strong>.gantt.json</strong> file directly into the live scheduler. Older Project 98–2007 `.mpp` and legacy `.mpx` files are supported in the Linux desktop app.
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
@@ -224,8 +237,8 @@ export function BackstageView({
                 style={{ background: tokens.accent }}
               >
                 <Upload className="w-4 h-4" aria-hidden="true" />
-                Choose .xml or .json File
-                <input type="file" accept=".xml,.json,.gantt.json" onChange={handleFileInput} className="sr-only" />
+                Choose .mpp, .xml, or .json File
+                <input type="file" accept=".mpp,.xml,.json,.gantt.json" onChange={handleFileInput} className="sr-only" />
               </label>
               {hasSavedSnapshot && (
                 <button
@@ -428,7 +441,7 @@ export function BackstageView({
               <div>
                 <h1 className="text-xl font-bold">Linux PyQt6 Source Tree ({BASELINED_LINUX_RELEASE.label} — Baselined)</h1>
                 <p className="text-xs mt-0.5" style={{ color: tokens.muted }}>
-                  Latest baselined release (`14/14` Python tests passing). Packaged cleanly without any nested `.zip` archive.
+                  Latest baselined release (`17/17` Python tests passing). Packaged cleanly without any nested `.zip` archive.
                 </p>
               </div>
               <button
@@ -497,7 +510,7 @@ export function BackstageView({
 
         {section === 'about' && (
           <div className="max-w-2xl space-y-4">
-            <h1 className="text-2xl font-bold">About GanttRight 1.0.0</h1>
+            <h1 className="text-2xl font-bold">About GanttRight 1.1.0</h1>
             <p className="text-sm leading-relaxed" style={{ color: tokens.text }}>
               GanttRight is an original, clean-room desktop project management suite for Linux built with Python 3.10+ and PyQt6 (paired with this interactive browser workbench).
             </p>

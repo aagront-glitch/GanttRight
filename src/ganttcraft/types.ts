@@ -486,6 +486,8 @@ export const COMMAND_LABELS: Record<string, string> = {
   export_pdf: 'Export PDF',
   export_xml: 'Export XML',
   export_csv: 'Export CSV',
+  open_help: 'Help Center',
+  open_history: 'Undo History',
   open_about: 'About',
   open_shortcuts: 'Shortcuts',
 };
@@ -723,10 +725,12 @@ export function createDefaultRibbon(): RibbonConfig {
         groups: [
           {
             groupId: 'help_docs',
-            label: 'Documentation',
+            label: 'Interactive Help',
             items: [
-              { commandId: 'open_about', size: 'large' },
+              { commandId: 'open_help', size: 'large' },
               { commandId: 'open_shortcuts', size: 'small' },
+              { commandId: 'open_history', size: 'small' },
+              { commandId: 'open_about', size: 'small' },
             ],
           },
         ],

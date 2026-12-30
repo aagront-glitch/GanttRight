@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ganttcraft"
+version = "1.1.0"
+description = "Original clean-room desktop project management suite for Linux with a Fluent-style ribbon."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "PyQt6==6.7.1",
+    "olefile>=0.47",
+]
+
+[project.gui-scripts]
+ganttcraft = "ganttcraft.main:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["ganttcraft*"]

@@ -1,0 +1,872 @@
+"""Main GanttRight window wiring QAT, Fluent Ribbon, Backstage, views, and scheduling core."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import List, Optional
+
+from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtGui import QColor, QFont, QKeySequence, QShortcut
+from PyQt6.QtPrintSupport import QPrinter
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QScrollArea,
+    QSlider,
+    QSpinBox,
+    QSplitter,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import APP_NAME
+from ..core.commands import (
+    AddDependencyCommand,
+    AddTaskCommand,
+    AssignResourceCommand,
+    CommandStack,
+    DeleteTaskCommand,
+    EditTaskFieldCommand,
+    RemoveDependencyCommand,
+)
+from ..core.models import Assignment, Dependency, LinkType, Project, Resource, ResourceType, Task, get_baseline_label
+from ..core.scheduler import Scheduler, clear_leveling_delays, level_resources
+from ..io.config_store import (
+    COLUMN_LABELS,
+    AppConfig,
+    duration_unit_suffix,
+    format_duration_minutes,
+    load_config,
+    save_config,
+    unit_to_minutes,
+)
+from ..io.csv_export import export_tasks_csv
+from ..io.mpp import MppImportError, import_mpp_file
+from ..io.mpx import import_mpx_text
+from ..io.sample_project import create_sample_project
+from ..io.xml_msp import export_msp_xml, import_msp_xml
+from .backstage import BackstageView
+from .baseline_dialog import SaveBaselineDialog
+from .file_settings_dialog import FileSettingsDialog
+from .gantt_widget import GanttChartWidget
+from .help_dialog import HelpDialog
+from .icons import make_icon
+from .network_widget import NetworkDiagramWidget
+from .options_dialog import OptionsDialog
+from .ribbon import FluentRibbon, QuickAccessToolbar
+from .task_inspector import TaskInspectorPane
+from .themes import build_qss, get_palette
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.config: AppConfig = load_config()
+        self.project: Project = create_sample_project()
+        self.commands = CommandStack()
+        self.current_file: Optional[Path] = None
+        self.last_saved_at: Optional[datetime] = None
+        self.selected_task_id: Optional[int] = self.project.tasks[0].id if self.project.tasks else None
+        self._updating_table = False
+        self._syncing_scroll = False
+        self._inspector_open = True
+        self._status_view_btns: dict[str, QToolButton] = {}
+
+        self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
+        self.resize(self.config.window_width, self.config.window_height)
+
+        self._build_ui()
+        self._apply_theme()
+        self._bind_shortcuts()
+        self.refresh_all()
+
+    def _build_ui(self) -> None:
+        self.root_stack = QStackedWidget()
+        self.setCentralWidget(self.root_stack)
+
+        # Workspace page (index 0)
+        workspace = QWidget()
+        ws_layout = QVBoxLayout(workspace)
+        ws_layout.setContentsMargins(0, 0, 0, 0)
+        ws_layout.setSpacing(0)
+
+        pal = get_palette(self.config.theme)
+        self.qat = QuickAccessToolbar(self.config.ribbon.qat_commands, pal.tab_strip_fg, self.project.title)
+        self.qat.set_title(self.project.title)
+        self.qat.command_triggered.connect(self.handle_command)
+        self.qat.customize_requested.connect(self.open_options)
+        ws_layout.addWidget(self.qat)
+
+        self.ribbon = FluentRibbon(self.config.ribbon, pal.text, pal.accent)
+        self.ribbon.command_triggered.connect(self.handle_command)
+        self.ribbon.file_clicked.connect(lambda: self.root_stack.setCurrentIndex(1))
+        self.ribbon.collapse_toggled.connect(lambda _: save_config(self.config))
+        ws_layout.addWidget(self.ribbon)
+
+        self.views_stack = QStackedWidget()
+        # 0: Gantt split view
+        self.gantt_split = QSplitter(Qt.Orientation.Horizontal)
+        self.task_table = QTableWidget(0, 5)
+        self.task_table.setHorizontalHeaderLabels(["WBS", "Task Name", "Dur (d)", "%", "Pred"])
+        self.task_table.setAlternatingRowColors(True)
+        self.task_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.task_table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.task_table.setShowGrid(True)
+        self.task_table.setFrameShape(QFrame.Shape.NoFrame)
+        self.task_table.verticalHeader().setVisible(False)
+        self.task_table.horizontalHeader().setFixedHeight(GanttChartWidget.HEADER_HEIGHT)
+        self.task_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.task_table.itemChanged.connect(self._on_task_cell_edited)
+        self.task_table.currentCellChanged.connect(self._on_task_row_changed)
+        self.gantt_split.addWidget(self.task_table)
+
+        self.gantt_chart = GanttChartWidget(self.project, self.config.theme, self.config.file_settings)
+        self.gantt_chart.set_zoom(self.config.gantt_zoom_px_per_day)
+        self.gantt_chart.task_selected.connect(self._select_task_by_id)
+        self.gantt_chart.link_requested.connect(self._on_drag_link)
+        self.gantt_scroll = QScrollArea()
+        self.gantt_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.gantt_scroll.setWidget(self.gantt_chart)
+        self.gantt_scroll.setWidgetResizable(True)
+        self.gantt_split.addWidget(self.gantt_scroll)
+        self.gantt_split.setSizes([460, 740])
+
+        # Keep Task Table and Gantt rows locked vertically while scrolling
+        self.task_table.verticalScrollBar().valueChanged.connect(self._sync_table_to_gantt)
+        self.gantt_scroll.verticalScrollBar().valueChanged.connect(self._sync_gantt_to_table)
+
+        self.inspector = self._build_inspector()
+        gantt_outer = QSplitter(Qt.Orientation.Horizontal)
+        gantt_outer.addWidget(self.gantt_split)
+        gantt_outer.addWidget(self.inspector)
+        gantt_outer.setSizes([980, 286])
+        self.inspector.setVisible(self._inspector_open)
+        self.views_stack.addWidget(gantt_outer)
+
+        # 1: Network diagram
+        self.network_widget = NetworkDiagramWidget(self.project, self.config.theme)
+        net_scroll = QScrollArea()
+        net_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        net_scroll.setWidget(self.network_widget)
+        net_scroll.setWidgetResizable(True)
+        self.views_stack.addWidget(net_scroll)
+
+        # 2: Resource Sheet
+        self.resource_table = QTableWidget(0, 5)
+        self.resource_table.setHorizontalHeaderLabels(["Name", "Type", "Max Units", "Std Rate", "Group"])
+        self.resource_table.setAlternatingRowColors(True)
+        self.resource_table.setFrameShape(QFrame.Shape.NoFrame)
+        self.resource_table.verticalHeader().setVisible(False)
+        self.resource_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.views_stack.addWidget(self.resource_table)
+
+        # 3: WBS Tree view
+        self.wbs_tree = QTreeWidget()
+        self.wbs_tree.setFrameShape(QFrame.Shape.NoFrame)
+        self.wbs_tree.setHeaderLabels(["WBS", "Task", "Duration (d)", "Work (h)", "Critical"])
+        self.views_stack.addWidget(self.wbs_tree)
+
+        # 4: Report summary view
+        self.report_label = QLabel()
+        self.report_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.report_label.setMargin(24)
+        self.report_label.setWordWrap(True)
+        self.views_stack.addWidget(self.report_label)
+
+        ws_layout.addWidget(self.views_stack, 1)
+        self.root_stack.addWidget(workspace)
+
+        # Backstage page (index 1)
+        self.backstage = BackstageView()
+        self.backstage.close_requested.connect(lambda: self.root_stack.setCurrentIndex(0))
+        self.backstage.action_triggered.connect(self.handle_command)
+        self.backstage.open_recent_requested.connect(self._open_recent_file)
+        self.backstage.project_title_changed.connect(self._rename_project)
+        self.backstage.update_save_info(
+            self.project.title, self.current_file, self.last_saved_at, self.config.recent_files
+        )
+        self.root_stack.addWidget(self.backstage)
+
+        # Status bar with view switcher icons and zoom slider
+        self.status_selection = QLabel("Ready")
+        self.statusBar().addWidget(self.status_selection, 1)
+
+        view_specs = [
+            ("view_gantt", "Gantt Chart"),
+            ("view_network", "Network Diagram"),
+            ("view_resources", "Resource Sheet"),
+            ("view_resource_usage", "Resource Usage"),
+            ("view_wbs", "WBS View"),
+        ]
+        for cid, tip in view_specs:
+            vbtn = QToolButton()
+            vbtn.setObjectName("statusViewBtn")
+            vbtn.setCheckable(True)
+            vbtn.setChecked(cid == "view_gantt")
+            vbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+            vbtn.setIconSize(QSize(14, 14))
+            vbtn.setFixedSize(24, 22)
+            vbtn.setToolTip(tip)
+            vbtn.clicked.connect(lambda _=False, cmd=cid: self.handle_command(cmd))
+            self._status_view_btns[cid] = vbtn
+            self.statusBar().addPermanentWidget(vbtn)
+
+        self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
+        self.zoom_slider.setRange(16, 80)
+        self.zoom_slider.setValue(self.config.gantt_zoom_px_per_day)
+        self.zoom_slider.setFixedWidth(104)
+        self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
+        self.zoom_label = QLabel(f" {self.config.gantt_zoom_px_per_day}px/d ")
+        self.statusBar().addPermanentWidget(self.zoom_slider)
+        self.statusBar().addPermanentWidget(self.zoom_label)
+
+    def _sync_table_to_gantt(self, value: int) -> None:
+        if self._syncing_scroll:
+            return
+        self._syncing_scroll = True
+        self.gantt_scroll.verticalScrollBar().setValue(value)
+        self._syncing_scroll = False
+
+    def _sync_gantt_to_table(self, value: int) -> None:
+        if self._syncing_scroll:
+            return
+        self._syncing_scroll = True
+        self.task_table.verticalScrollBar().setValue(value)
+        self._syncing_scroll = False
+
+    def _build_inspector(self) -> TaskInspectorPane:
+        pane = TaskInspectorPane(self.config.theme)
+        pane.field_edited.connect(self._on_inspector_field_edited)
+        pane.duration_edited.connect(self._on_inspector_duration_edited)
+        pane.remove_link_requested.connect(self._on_inspector_remove_link)
+        pane.assign_resource_requested.connect(self._on_inspector_assign_resource)
+        pane.remove_assignment_requested.connect(self._on_inspector_remove_assignment)
+        return pane
+
+    def _on_inspector_field_edited(self, task_id: int, field_name: str, value: object) -> None:
+        task = self.project.get_task(task_id)
+        if task is None or getattr(task, field_name, None) == value:
+            return
+        self.commands.push(EditTaskFieldCommand(task_id, field_name, value), self.project)
+        self.refresh_all()
+
+    def _on_inspector_duration_edited(self, task_id: int, mins: int, is_milestone: bool) -> None:
+        task = self.project.get_task(task_id)
+        if task is None:
+            return
+        if task.duration_minutes != mins:
+            self.commands.push(EditTaskFieldCommand(task_id, "duration_minutes", mins), self.project)
+        if task.milestone != is_milestone:
+            self.commands.push(EditTaskFieldCommand(task_id, "milestone", is_milestone), self.project)
+        self.refresh_all()
+
+    def _on_inspector_remove_link(self, succ_id: int, pred_id: int) -> None:
+        self.commands.push(RemoveDependencyCommand(succ_id, pred_id), self.project)
+        self.refresh_all()
+
+    def _on_inspector_assign_resource(self, task_id: int, resource_id: int, units: float) -> None:
+        if any(a.task_id == task_id and a.resource_id == resource_id for a in self.project.assignments):
+            return
+        asn = Assignment(
+            id=self.project.allocate_assignment_id(),
+            task_id=task_id,
+            resource_id=resource_id,
+            units=units,
+        )
+        self.commands.push(AssignResourceCommand(asn), self.project)
+        self.refresh_all()
+
+    def _on_inspector_remove_assignment(self, assignment_id: int) -> None:
+        self.project.assignments = [a for a in self.project.assignments if a.id != assignment_id]
+        self.refresh_all()
+
+    def _set_inspector_open(self, visible: bool) -> None:
+        self._inspector_open = visible
+        self.inspector.setVisible(visible)
+        self.ribbon.set_toggled("toggle_inspector", visible)
+        self.ribbon.set_toggled("inspect_task", visible)
+
+    def _bind_shortcuts(self) -> None:
+        QShortcut(QKeySequence("Ctrl+S"), self, activated=lambda: self.handle_command("save"))
+        QShortcut(QKeySequence("Ctrl+O"), self, activated=lambda: self.handle_command("open"))
+        QShortcut(QKeySequence("Ctrl+Z"), self, activated=lambda: self.handle_command("undo"))
+        QShortcut(QKeySequence("Ctrl+Y"), self, activated=lambda: self.handle_command("redo"))
+        QShortcut(QKeySequence("F1"), self, activated=lambda: self.handle_command("open_help"))
+        QShortcut(QKeySequence("Alt"), self, activated=self.ribbon.toggle_keytips)
+
+    def _apply_theme(self) -> None:
+        self.setStyleSheet(build_qss(self.config.theme))
+        pal = get_palette(self.config.theme)
+        self.qat.rebuild(self.config.ribbon.qat_commands, pal.tab_strip_fg)
+        self.qat.set_title(self.project.title)
+        self.ribbon.rebuild(self.config.ribbon, pal.text, pal.accent)
+        self.ribbon.set_toggled("toggle_critical", self.gantt_chart.show_critical)
+        self.ribbon.set_toggled("toggle_inspector", self._inspector_open)
+        self.ribbon.set_toggled("inspect_task", self._inspector_open)
+        self.inspector.apply_theme(self.config.theme)
+        self._refresh_status_view_icons()
+        self.gantt_chart.theme = self.config.theme
+        self.network_widget.theme = self.config.theme
+        self.gantt_chart.update()
+        self.network_widget.update()
+
+    def _refresh_status_view_icons(self) -> None:
+        pal = get_palette(self.config.theme)
+        for cid, btn in self._status_view_btns.items():
+            clr = pal.accent if btn.isChecked() else pal.muted
+            btn.setIcon(make_icon(cid, clr, 16))
+
+    def _active_columns(self) -> List[str]:
+        cols = [c for c in self.config.file_settings.visible_columns if c in COLUMN_LABELS]
+        return cols or ["wbs", "name", "duration", "percent", "predecessors"]
+
+    def _cell_text_for_column(self, task: Task, col_id: str) -> str:
+        fs = self.config.file_settings
+        if col_id == "id":
+            return str(task.id)
+        if col_id == "wbs":
+            return task.wbs
+        if col_id == "name":
+            return ("  " * task.outline_level) + task.name
+        if col_id == "duration":
+            return format_duration_minutes(
+                task.effective_duration_minutes(),
+                fs.duration_unit,
+                fs.hours_per_day,
+                fs.days_per_week,
+            )
+        if col_id == "percent":
+            return str(task.percent_complete)
+        if col_id == "predecessors":
+            return ",".join(f"{d.predecessor_id}{d.link_type.value}" for d in task.dependencies)
+        if col_id == "start":
+            return task.early_start.strftime("%b %d") if task.early_start else ""
+        if col_id == "finish":
+            return task.early_finish.strftime("%b %d") if task.early_finish else ""
+        if col_id == "slack":
+            return format_duration_minutes(
+                task.total_slack_minutes,
+                fs.duration_unit,
+                fs.hours_per_day,
+                fs.days_per_week,
+            )
+        if col_id == "priority":
+            return str(task.priority)
+        if col_id == "resources":
+            names = []
+            for asn in self.project.task_assignments(task.id):
+                res = self.project.get_resource(asn.resource_id)
+                if res:
+                    names.append(res.initials or res.name)
+            return ", ".join(names)
+        if col_id == "constraint":
+            return task.constraint_type.value
+        return ""
+
+    def refresh_all(self) -> None:
+        fs = self.config.file_settings
+        self.project.hours_per_day = fs.hours_per_day
+        self.project.minutes_per_day = max(60, int(round(fs.hours_per_day * 60)))
+        result = Scheduler(self.project).schedule()
+
+        cols = self._active_columns()
+        headers = [
+            f"Dur ({duration_unit_suffix(fs.duration_unit)})" if c == "duration" else COLUMN_LABELS[c]
+            for c in cols
+        ]
+        self._updating_table = True
+        pal = get_palette(self.config.theme)
+        table_font = QFont(fs.table_font_family or self.font().family(), fs.table_font_size)
+        self.task_table.setFont(table_font)
+        hdr_bg = fs.table_header_bg or pal.surface_alt
+        hdr_fg = fs.table_header_text_color or pal.muted
+        self.task_table.horizontalHeader().setFixedHeight(GanttChartWidget.HEADER_HEIGHT)
+        self.task_table.horizontalHeader().setStyleSheet(
+            f"QHeaderView::section {{ background-color: {hdr_bg}; color: {hdr_fg}; border: none; border-right: 1px solid {pal.border}; border-bottom: 1px solid {pal.border}; padding: 0px 8px; font-weight: 600; font-size: 11px; }}"
+        )
+        self.task_table.setAlternatingRowColors(fs.show_alternating_rows)
+        self.task_table.setColumnCount(len(cols))
+        self.task_table.setHorizontalHeaderLabels(headers)
+        if "name" in cols:
+            self.task_table.horizontalHeader().setSectionResizeMode(cols.index("name"), QHeaderView.ResizeMode.Stretch)
+
+        show_sum = fs.show_project_summary_task
+        sum_offset = 1 if show_sum else 0
+        self.task_table.setRowCount(len(self.project.tasks) + sum_offset)
+
+        fg_color = QColor(fs.table_text_color) if fs.table_text_color else None
+        primary_bg = QColor(fs.table_row_bg) if fs.table_row_bg else None
+        alt_bg = QColor(fs.table_alternate_row_bg) if fs.table_alternate_row_bg else None
+        summary_bg = QColor(fs.table_summary_row_bg) if fs.table_summary_row_bg else QColor(pal.surface_alt)
+
+        if show_sum:
+            self.task_table.setRowHeight(0, self.gantt_chart.row_height)
+            bold_font = QFont(table_font)
+            bold_font.setBold(True)
+            starts = [t.early_start for t in self.project.tasks if t.early_start]
+            finishes = [t.early_finish for t in self.project.tasks if t.early_finish]
+            total_span_min = 0
+            if starts and finishes:
+                cal = self.project.calendars.get(self.project.default_calendar_id)
+                if cal is not None:
+                    total_span_min = max(0, cal.working_minutes_between(min(starts), max(finishes)))
+                else:
+                    total_span_min = max(0, int((max(finishes) - min(starts)).total_seconds() // 60))
+            leaf = [t for t in self.project.tasks if not t.summary and not t.milestone]
+            tot_d = sum(t.effective_duration_minutes() for t in leaf)
+            pct_all = int(round(sum(t.percent_complete * t.effective_duration_minutes() for t in leaf) / tot_d)) if tot_d > 0 else 0
+            for col_idx, col_id in enumerate(cols):
+                if col_id in ("id", "wbs"):
+                    txt = "0"
+                elif col_id == "name":
+                    txt = self.project.title
+                elif col_id == "duration":
+                    txt = format_duration_minutes(total_span_min, fs.duration_unit, fs.hours_per_day, fs.days_per_week)
+                elif col_id == "percent":
+                    txt = f"{pct_all}%"
+                elif col_id == "start" and starts:
+                    txt = min(starts).strftime("%b %d")
+                elif col_id == "finish" and finishes:
+                    txt = max(finishes).strftime("%b %d")
+                else:
+                    txt = "—"
+                item = QTableWidgetItem(txt)
+                item.setFont(bold_font)
+                item.setBackground(summary_bg)
+                if fg_color:
+                    item.setForeground(fg_color)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.task_table.setItem(0, col_idx, item)
+
+        readonly_cols = {"id", "wbs", "start", "finish", "slack", "resources", "constraint"}
+        right_align_cols = {"duration", "percent", "slack", "priority"}
+        crit_override = fs.bar_colors.get("critical_bar", "")
+        crit_fg = QColor(crit_override) if (crit_override and QColor(crit_override).isValid()) else QColor(pal.critical)
+        bold_font = QFont(table_font)
+        bold_font.setBold(True)
+        for row, task in enumerate(self.project.tasks):
+            table_row = row + sum_offset
+            self.task_table.setRowHeight(table_row, self.gantt_chart.row_height)
+            bg = (
+                summary_bg
+                if (task.summary and fs.table_summary_row_bg)
+                else (alt_bg if (fs.show_alternating_rows and row % 2 == 1 and alt_bg) else primary_bg)
+            )
+            for col_idx, col_id in enumerate(cols):
+                item = QTableWidgetItem(self._cell_text_for_column(task, col_id))
+                if task.summary and col_id == "name":
+                    item.setFont(bold_font)
+                if col_id in right_align_cols:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                else:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                if bg is not None:
+                    item.setBackground(bg)
+                if col_id == "name" and self.gantt_chart.show_critical and task.critical and not task.summary:
+                    item.setForeground(crit_fg)
+                elif col_id == "slack" and task.critical:
+                    item.setForeground(crit_fg)
+                elif fg_color is not None:
+                    item.setForeground(fg_color)
+                if col_id in readonly_cols:
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.task_table.setItem(table_row, col_idx, item)
+        self._updating_table = False
+        self.gantt_chart.set_file_settings(fs)
+        self.qat.set_title(self.project.title)
+
+        self.resource_table.setRowCount(len(self.project.resources))
+        for row, res in enumerate(self.project.resources):
+            self.resource_table.setItem(row, 0, QTableWidgetItem(res.name))
+            self.resource_table.setItem(row, 1, QTableWidgetItem(res.resource_type.value.title()))
+            self.resource_table.setItem(row, 2, QTableWidgetItem(f"{res.max_units * 100:.0f}%"))
+            self.resource_table.setItem(row, 3, QTableWidgetItem(f"${res.standard_rate:.2f}/h"))
+            self.resource_table.setItem(row, 4, QTableWidgetItem(res.group))
+
+        self.wbs_tree.clear()
+        for task in self.project.tasks:
+            QTreeWidgetItem(
+                self.wbs_tree,
+                [
+                    task.wbs,
+                    task.name,
+                    f"{task.effective_duration_minutes() / self.project.minutes_per_day:.1f}",
+                    f"{task.work_minutes / 60:.1f}",
+                    "Yes" if task.critical else "No",
+                ],
+            )
+
+        self.gantt_chart.set_project(self.project)
+        self.network_widget.set_project(self.project)
+
+        self.report_label.setText(
+            f"Project: {self.project.title}\n"
+            f"Tasks: {len(self.project.tasks)} ({len(result.critical_task_ids)} critical)\n"
+            f"Finish Date: {result.project_finish.strftime('%Y-%m-%d')}\n"
+            f"Overallocations: {len(result.overallocations)}"
+        )
+        self.status_selection.setText(
+            f"{len(self.project.tasks)} tasks · {len(result.critical_task_ids)} critical · "
+            f"Finish {result.project_finish.strftime('%b %d, %Y')}"
+        )
+        sel_task = self.project.get_task(self.selected_task_id) if self.selected_task_id is not None else None
+        if sel_task is None and self.project.tasks:
+            sel_task = self.project.tasks[0]
+            self.selected_task_id = sel_task.id
+        self.gantt_chart.selected_task_id = sel_task.id if sel_task else None
+        self.inspector.set_task(sel_task, self.project, fs)
+
+    def _on_task_row_changed(self, row: int) -> None:
+        offset = 1 if self.config.file_settings.show_project_summary_task else 0
+        task_idx = row - offset
+        if 0 <= task_idx < len(self.project.tasks):
+            task = self.project.tasks[task_idx]
+            self.selected_task_id = task.id
+            self.gantt_chart.selected_task_id = task.id
+            self.gantt_chart.update()
+            self.inspector.set_task(task, self.project, self.config.file_settings)
+
+    def _select_task_by_id(self, tid: int) -> None:
+        offset = 1 if self.config.file_settings.show_project_summary_task else 0
+        for row, task in enumerate(self.project.tasks):
+            if task.id == tid:
+                self.task_table.setCurrentCell(row + offset, 1)
+                break
+
+    def _on_task_cell_edited(self, item: QTableWidgetItem) -> None:
+        if self._updating_table:
+            return
+        offset = 1 if self.config.file_settings.show_project_summary_task else 0
+        row, col = item.row() - offset, item.column()
+        cols = self._active_columns()
+        if not (0 <= row < len(self.project.tasks)) or not (0 <= col < len(cols)):
+            return
+        task = self.project.tasks[row]
+        col_id = cols[col]
+        fs = self.config.file_settings
+        if col_id == "name":
+            self.commands.push(EditTaskFieldCommand(task.id, "name", item.text().strip()), self.project)
+        elif col_id == "duration":
+            raw = item.text().strip().lower().rstrip("mhdw")
+            try:
+                val = max(0.0, float(raw))
+                mins = unit_to_minutes(val, fs.duration_unit, fs.hours_per_day, fs.days_per_week)
+                self.commands.push(EditTaskFieldCommand(task.id, "duration_minutes", mins), self.project)
+            except ValueError:
+                pass
+        elif col_id == "percent":
+            try:
+                pct = max(0, min(100, int(item.text().strip().rstrip("%"))))
+                self.commands.push(EditTaskFieldCommand(task.id, "percent_complete", pct), self.project)
+            except ValueError:
+                pass
+        elif col_id == "priority":
+            try:
+                prio = max(0, min(1000, int(item.text().strip())))
+                self.commands.push(EditTaskFieldCommand(task.id, "priority", prio), self.project)
+            except ValueError:
+                pass
+        self.refresh_all()
+
+    def _on_drag_link(self, pred_id: int, succ_id: int, link_type: str) -> None:
+        self.commands.push(AddDependencyCommand(succ_id, Dependency(pred_id, LinkType(link_type))), self.project)
+        self.refresh_all()
+
+    def _on_zoom_changed(self, value: int) -> None:
+        self.config.gantt_zoom_px_per_day = value
+        self.gantt_chart.set_zoom(value)
+        if hasattr(self, "zoom_label"):
+            self.zoom_label.setText(f" {value}px/d ")
+
+    def _set_active_status_view(self, cmd: str) -> None:
+        for cid, btn in self._status_view_btns.items():
+            btn.setChecked(cid == cmd)
+        self._refresh_status_view_icons()
+
+    def handle_command(self, cmd: str) -> None:
+        if cmd == "view_gantt":
+            self.root_stack.setCurrentIndex(0)
+            self.views_stack.setCurrentIndex(0)
+            self._set_active_status_view("view_gantt")
+        elif cmd == "view_network":
+            self.root_stack.setCurrentIndex(0)
+            self.views_stack.setCurrentIndex(1)
+            self._set_active_status_view("view_network")
+        elif cmd in ("view_resources", "view_resource_usage"):
+            self.root_stack.setCurrentIndex(0)
+            self.views_stack.setCurrentIndex(2)
+            self._set_active_status_view(cmd)
+        elif cmd in ("view_wbs", "view_task_usage"):
+            self.root_stack.setCurrentIndex(0)
+            self.views_stack.setCurrentIndex(3)
+            self._set_active_status_view(cmd)
+        elif cmd == "view_report":
+            self.root_stack.setCurrentIndex(0)
+            self.views_stack.setCurrentIndex(4)
+        elif cmd in ("toggle_inspector", "inspect_task"):
+            self._set_inspector_open(not self._inspector_open)
+        elif cmd == "toggle_critical":
+            self.gantt_chart.show_critical = not self.gantt_chart.show_critical
+            self.ribbon.set_toggled("toggle_critical", self.gantt_chart.show_critical)
+            self.gantt_chart.update()
+            self.refresh_all()
+        elif cmd == "insert_task":
+            t = Task(id=self.project.allocate_task_id(), name="New Task", duration_minutes=self.project.minutes_per_day)
+            self.commands.push(AddTaskCommand(t), self.project)
+            self.refresh_all()
+        elif cmd == "insert_milestone":
+            t = Task(id=self.project.allocate_task_id(), name="Milestone", duration_minutes=0, milestone=True)
+            self.commands.push(AddTaskCommand(t), self.project)
+            self.refresh_all()
+        elif cmd == "delete_task" and self.selected_task_id is not None:
+            self.commands.push(DeleteTaskCommand(self.selected_task_id), self.project)
+            self.refresh_all()
+        elif cmd == "indent" and self.selected_task_id is not None:
+            t = self.project.get_task(self.selected_task_id)
+            if t:
+                self.commands.push(EditTaskFieldCommand(t.id, "outline_level", t.outline_level + 1), self.project)
+                self.refresh_all()
+        elif cmd == "outdent" and self.selected_task_id is not None:
+            t = self.project.get_task(self.selected_task_id)
+            if t and t.outline_level > 0:
+                self.commands.push(EditTaskFieldCommand(t.id, "outline_level", t.outline_level - 1), self.project)
+                self.refresh_all()
+        elif cmd == "unlink_tasks" and self.selected_task_id is not None:
+            t = self.project.get_task(self.selected_task_id)
+            if t and t.dependencies:
+                self.commands.push(RemoveDependencyCommand(t.id, t.dependencies[-1].predecessor_id), self.project)
+                self.refresh_all()
+        elif cmd == "undo":
+            undone = self.commands.undo(self.project)
+            self.refresh_all()
+            if undone:
+                self.status_selection.setText(f"Undid: {undone.description}")
+        elif cmd == "redo":
+            redone = self.commands.redo(self.project)
+            self.refresh_all()
+            if redone:
+                self.status_selection.setText(f"Redid: {redone.description}")
+        elif cmd == "level_all":
+            moved = level_resources(self.project, command_stack=self.commands)
+            self.refresh_all()
+            if moved > 0:
+                self.status_selection.setText(
+                    f"Resource leveling applied ({moved} shifts — Ctrl+Z undoes entire run)"
+                )
+            else:
+                self.status_selection.setText("No resource overallocations needed leveling")
+        elif cmd == "clear_leveling":
+            cleared = clear_leveling_delays(self.project, command_stack=self.commands)
+            self.refresh_all()
+            self.status_selection.setText(
+                f"Cleared leveling delays ({cleared} task{'s' if cleared != 1 else ''})"
+                if cleared
+                else "No leveling delays to clear"
+            )
+        elif cmd == "add_resource":
+            r = Resource(id=self.project.allocate_resource_id(), name="New Resource", resource_type=ResourceType.WORK)
+            self.project.resources.append(r)
+            self.refresh_all()
+        elif cmd == "zoom_in":
+            self.zoom_slider.setValue(self.zoom_slider.value() + 8)
+        elif cmd == "zoom_out":
+            self.zoom_slider.setValue(self.zoom_slider.value() - 8)
+        elif cmd == "open":
+            self._open_file()
+        elif cmd in ("save", "save_as", "export_xml"):
+            self._save_xml(force_dialog=(cmd == "save_as"))
+        elif cmd == "export_csv":
+            self._export_csv()
+        elif cmd == "export_pdf":
+            self._export_pdf()
+        elif cmd == "options":
+            self.open_options()
+        elif cmd == "file_settings":
+            self.open_file_settings(initial_tab=0)
+        elif cmd == "edit_calendars":
+            self.open_file_settings(initial_tab=3)
+        elif cmd == "set_baseline":
+            self.open_save_baseline()
+        elif cmd == "open_help":
+            self.open_help(initial_page=0)
+        elif cmd == "open_shortcuts":
+            self.open_help(initial_page=1)
+        elif cmd == "open_history":
+            self.open_help(initial_page=4)
+        elif cmd == "open_about":
+            self.open_help(initial_page=5)
+        elif cmd == "recalculate":
+            self.refresh_all()
+
+    def open_help(self, initial_page: int = 0) -> None:
+        dialog = HelpDialog(
+            self,
+            on_command=self.handle_command,
+            undo_history=self.commands.undo_history,
+            redo_history=self.commands.redo_history,
+            on_undo_steps=self._undo_steps,
+            initial_page=initial_page,
+        )
+        dialog.exec()
+
+    def _undo_steps(self, count: int) -> None:
+        undone = self.commands.undo_steps(self.project, count)
+        self.refresh_all()
+        if undone:
+            self.status_selection.setText(
+                f"Undid: {undone[0].description}" if len(undone) == 1 else f"Undid {len(undone)} history steps"
+            )
+
+    def open_save_baseline(self) -> None:
+        dialog = SaveBaselineDialog(self.project, self.selected_task_id, self)
+        dialog.exec()
+        self.refresh_all()
+        rec = self.project.baselines.get(self.project.active_baseline_slot)
+        if rec:
+            self.status_selection.setText(
+                f"Active: {get_baseline_label(rec.slot)} · saved {rec.saved_at.strftime('%b %d, %Y %I:%M %p')}"
+            )
+
+    def open_file_settings(self, initial_tab: int = 0) -> None:
+        dialog = FileSettingsDialog(self.config, self.project, self, initial_tab=initial_tab)
+        if dialog.exec():
+            self.config.file_settings = dialog.settings
+            self.config.gantt_zoom_px_per_day = dialog.zoom_px_per_day
+            self.zoom_slider.setValue(dialog.zoom_px_per_day)
+            self.project.start_date = datetime(
+                dialog.project_start.year,
+                dialog.project_start.month,
+                dialog.project_start.day,
+                self.project.start_date.hour,
+                self.project.start_date.minute,
+            )
+            self.project.status_date = datetime(
+                dialog.project_status.year,
+                dialog.project_status.month,
+                dialog.project_status.day,
+                9,
+                0,
+            )
+            self.project.custom_holidays = list(dialog.holidays)
+            save_config(self.config)
+            self.refresh_all()
+
+    def open_options(self) -> None:
+        dialog = OptionsDialog(self.config, self)
+        if dialog.exec():
+            self.config = dialog.config
+            save_config(self.config)
+            self._apply_theme()
+
+    def _rename_project(self, new_title: str) -> None:
+        self.project.title = new_title
+        self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
+        self.qat.set_title(self.project.title)
+
+    def _record_recent(self, path: Path) -> None:
+        sp = str(path)
+        rec = [sp] + [p for p in self.config.recent_files if p != sp]
+        self.config.recent_files = rec[:10]
+        save_config(self.config)
+
+    def _open_recent_file(self, path_str: str) -> None:
+        target = Path(path_str)
+        if not target.exists():
+            self.status_selection.setText(f"File not found: {path_str}")
+            return
+        self._load_project_path(target)
+
+    def _load_project_path(self, target: Path) -> None:
+        suffix = target.suffix.lower()
+        try:
+            if suffix == ".mpp":
+                self.project = import_mpp_file(target)
+            elif suffix == ".mpx":
+                self.project = import_mpx_text(target.read_text(encoding="utf-8", errors="replace"))
+            else:
+                self.project = import_msp_xml(target.read_text(encoding="utf-8", errors="replace"))
+        except MppImportError as exc:
+            QMessageBox.warning(self, "MPP Import", str(exc))
+            self.status_selection.setText(f"Could not import {target.name}")
+            return
+        self.current_file = target
+        self._record_recent(target)
+        self.commands.clear()
+        self.root_stack.setCurrentIndex(0)
+        self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
+        self.qat.set_title(self.project.title)
+        self.backstage.update_save_info(
+            self.project.title, self.current_file, self.last_saved_at, self.config.recent_files
+        )
+        self.refresh_all()
+
+    def _open_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Project File",
+            "",
+            "Project Files (*.xml *.mpp *.mpx);;MS Project MPP (*.mpp);;MS Project XML (*.xml);;Legacy MPX (*.mpx)",
+        )
+        if not path:
+            return
+        self._load_project_path(Path(path))
+
+    def _save_xml(self, force_dialog: bool = False) -> None:
+        target = self.current_file
+        if target is None or force_dialog:
+            chosen, _ = QFileDialog.getSaveFileName(self, "Save MS Project XML", f"{self.project.title}.xml", "XML (*.xml)")
+            if not chosen:
+                return
+            target = Path(chosen)
+        target.write_text(
+            export_msp_xml(self.project, duration_unit=self.config.file_settings.duration_unit),
+            encoding="utf-8",
+        )
+        self.current_file = target
+        self.last_saved_at = datetime.now()
+        self._record_recent(target)
+        self.backstage.update_save_info(
+            self.project.title, self.current_file, self.last_saved_at, self.config.recent_files
+        )
+        self.status_selection.setText(f"Saved {target.name}")
+
+    def _export_csv(self) -> None:
+        chosen, _ = QFileDialog.getSaveFileName(self, "Export Tasks CSV", f"{self.project.title}.csv", "CSV (*.csv)")
+        if chosen:
+            Path(chosen).write_text(
+                export_tasks_csv(self.project, file_settings=self.config.file_settings),
+                encoding="utf-8",
+            )
+            self.status_selection.setText(f"Exported {Path(chosen).name}")
+
+    def _export_pdf(self) -> None:
+        chosen, _ = QFileDialog.getSaveFileName(self, "Export Report PDF", f"{self.project.title}.pdf", "PDF (*.pdf)")
+        if not chosen:
+            return
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+        printer.setOutputFileName(chosen)
+        self.report_label.render(printer)
+        self.status_selection.setText(f"Exported {Path(chosen).name}")
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.config.window_width = self.width()
+        self.config.window_height = self.height()
+        save_config(self.config)
+        super().closeEvent(event)

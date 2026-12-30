@@ -8,26 +8,26 @@ export interface LinuxSourceFile {
 
 /**
  * Pinned to the latest baselined Linux release so in-app downloads never
- * accidentally bundle an unbaselined development folder (e.g. GanttRight-1.1).
- * Update this constant and the import.meta.glob paths below only when a new
+ * accidentally bundle an unbaselined development folder (e.g. GanttRight-1.2).
+ * Update this constant and the import.meta.glob paths below whenever a new
  * release is officially baselined.
  */
 export const BASELINED_LINUX_RELEASE = {
-  label: 'GanttRight 1.0',
-  version: '1.0.0',
-  folder: 'GanttRight-1.0',
-  zipFolder: 'GanttRight-1.0.0-linux',
-  zipFilename: 'GanttRight-1.0.0-linux.zip',
+  label: 'GanttRight 1.1',
+  version: '1.1.0',
+  folder: 'GanttRight-1.1',
+  zipFolder: 'GanttRight-1.1.0-linux',
+  zipFilename: 'GanttRight-1.1.0-linux.zip',
 } as const;
 
 // Negative globs ensure Vite never attempts to bundle pre-packaged .zip archives
 // or Python bytecode artifacts as raw text modules.
 const RAW_MODULES = import.meta.glob(
   [
-    '/linux_app/GanttRight-1.0/**/*',
-    '!/linux_app/GanttRight-1.0/**/*.zip',
-    '!/linux_app/GanttRight-1.0/**/__pycache__/**',
-    '!/linux_app/GanttRight-1.0/**/*.pyc',
+    '/linux_app/GanttRight-1.1/**/*',
+    '!/linux_app/GanttRight-1.1/**/*.zip',
+    '!/linux_app/GanttRight-1.1/**/__pycache__/**',
+    '!/linux_app/GanttRight-1.1/**/*.pyc',
   ],
   {
     query: '?raw',

@@ -12,6 +12,7 @@
         "express": "^4.21.2",
         "jszip": "^3.10.2",
         "lucide-react": "^0.546.0",
+        "mpp-reader-js": "^0.2.0",
         "react": "^19.0.1",
         "react-dom": "^19.0.1",
         "vite": "^8.3.0",
@@ -445,6 +446,8 @@
     "mime-db": ["mime-db@1.52.0", "", {}, "sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg=="],
 
     "mime-types": ["mime-types@2.1.35", "", { "dependencies": { "mime-db": "1.52.0" } }, "sha512-ZDY+bPm5zTTF+YpCrAU9nK0UgICYPT0QtT1NZWFv4s++TNkcgVaT0g6+4R2uI4MjQjzysHB1zxuWL50hzaeXiw=="],
+
+    "mpp-reader-js": ["mpp-reader-js@0.2.0", "", {}, "sha512-HW7gWC2Coa+HeUVaGyIJWBghRZVjMnlG5bz7wYJ7klGxH1phECsCR5SD0NFe/fk0Cg1yK9sCxnU6OwLIDQ0zfA=="],
 
     "ms": ["ms@2.0.0", "", {}, "sha512-Tpp60P6IUJDTuOq/5Z8cdskzJujfwqfOTkrwIwj7IRISpnkJnT6SyJ4PCPnGMoFjC9ddhal5KVIYtAt97ix05A=="],
 

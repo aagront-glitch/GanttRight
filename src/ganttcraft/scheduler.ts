@@ -288,12 +288,24 @@ export function scheduleProject(input: ProjectData, hoursPerDay = 8): ScheduleSu
   };
 }
 
-export function levelProjectResources(project: ProjectData): { project: ProjectData; shifts: number } {
+export interface LevelingStep {
+  taskId: number;
+  taskName: string;
+  oldDelayDays: number;
+  newDelayDays: number;
+}
+
+export function levelProjectResourcesWithSteps(project: ProjectData): {
+  project: ProjectData;
+  shifts: number;
+  steps: LevelingStep[];
+} {
   let working: ProjectData = {
     ...project,
     tasks: project.tasks.map((t) => ({ ...t, dependencies: t.dependencies.map((d) => ({ ...d })) })),
   };
   let shifts = 0;
+  const steps: LevelingStep[] = [];
 
   for (let i = 0; i < 40; i++) {
     const res = scheduleProject(working);
@@ -305,11 +317,24 @@ export function levelProjectResources(project: ProjectData): { project: ProjectD
       .filter((t): t is TaskItem => Boolean(t && !t.summary && !t.milestone));
     if (candidates.length < 2) break;
     candidates.sort((a, b) => a.priority - b.priority || b.totalSlackDays - a.totalSlackDays || b.id - a.id);
-    candidates[0].levelingDelayDays += 1;
+    const victim = candidates[0];
+    const oldDelayDays = victim.levelingDelayDays;
+    victim.levelingDelayDays += 1;
+    steps.push({
+      taskId: victim.id,
+      taskName: victim.name,
+      oldDelayDays,
+      newDelayDays: victim.levelingDelayDays,
+    });
     shifts += 1;
   }
 
-  return { project: scheduleProject(working).project, shifts };
+  return { project: scheduleProject(working).project, shifts, steps };
+}
+
+export function levelProjectResources(project: ProjectData): { project: ProjectData; shifts: number } {
+  const { project: leveled, shifts } = levelProjectResourcesWithSteps(project);
+  return { project: leveled, shifts };
 }
 
 const MSP_NS = 'http://schemas.microsoft.com/project';

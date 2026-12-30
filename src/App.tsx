@@ -9,17 +9,19 @@ import { BackstageView } from './components/ganttcraft/BackstageView';
 import { FileSettingsModal } from './components/ganttcraft/FileSettingsModal';
 import { FluentRibbon } from './components/ganttcraft/FluentRibbon';
 import { GanttSplitView } from './components/ganttcraft/GanttSplitView';
+import { HelpPanel, type HelpSectionId } from './components/ganttcraft/HelpPanel';
 import { OptionsModal } from './components/ganttcraft/OptionsModal';
 import { OtherViews } from './components/ganttcraft/OtherViews';
 import { SaveBaselineModal } from './components/ganttcraft/SaveBaselineModal';
 import { BASELINED_LINUX_RELEASE, downloadLinuxProjectZip } from './ganttcraft/linuxBundle';
+import { importMppToProject } from './ganttcraft/mppImport';
 import {
   createSampleProjectData,
   exportProjectToCsv,
   exportProjectToMspXml,
   fmtShortDate,
   importMspXmlToProject,
-  levelProjectResources,
+  levelProjectResourcesWithSteps,
   scheduleProject,
 } from './ganttcraft/scheduler';
 import {
@@ -60,6 +62,16 @@ interface ReversibleCommand {
   label: string;
   apply: (p: ProjectData) => ProjectData;
   revert: (p: ProjectData) => ProjectData;
+  children?: ReversibleCommand[];
+}
+
+function createCompoundCommand(label: string, children: ReversibleCommand[]): ReversibleCommand {
+  return {
+    label,
+    children,
+    apply: (p) => children.reduce((acc, cmd) => cmd.apply(acc), p),
+    revert: (p) => [...children].reverse().reduce((acc, cmd) => cmd.revert(acc), p),
+  };
 }
 
 function ensureFileSettingsInRibbon(ribbon: AppSettings['ribbon']): AppSettings['ribbon'] {
@@ -89,6 +101,32 @@ function ensureFileSettingsInRibbon(ribbon: AppSettings['ribbon']): AppSettings[
   };
 }
 
+function ensureHelpInRibbon(ribbon: AppSettings['ribbon']): AppSettings['ribbon'] {
+  return {
+    ...ribbon,
+    tabs: ribbon.tabs.map((tab) => {
+      if (tab.tabId !== 'help') return tab;
+      const alreadyHas = tab.groups.some((g) => g.items.some((it) => it.commandId === 'open_help'));
+      if (alreadyHas) return tab;
+      return {
+        ...tab,
+        groups: [
+          {
+            groupId: 'help_docs',
+            label: 'Interactive Help',
+            items: [
+              { commandId: 'open_help', size: 'large' as const },
+              { commandId: 'open_shortcuts', size: 'small' as const },
+              { commandId: 'open_history', size: 'small' as const },
+              { commandId: 'open_about', size: 'small' as const },
+            ],
+          },
+        ],
+      };
+    }),
+  };
+}
+
 function loadSettings(): AppSettings {
   const defaultFile = createDefaultFileSettings();
   const fallback: AppSettings = {
@@ -107,8 +145,10 @@ function loadSettings(): AppSettings {
     return {
       ...fallback,
       ...parsed,
-      ribbon: ensureFileSettingsInRibbon(
-        parsed.ribbon?.tabs?.length ? parsed.ribbon : fallback.ribbon
+      ribbon: ensureHelpInRibbon(
+        ensureFileSettingsInRibbon(
+          parsed.ribbon?.tabs?.length ? parsed.ribbon : fallback.ribbon
+        )
       ),
       fileSettings: {
         ...defaultFile,
@@ -158,6 +198,7 @@ export default function App() {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [fileSettingsTab, setFileSettingsTab] = useState<'bars' | 'columns' | 'task_table' | 'working_time' | 'gantt' | null>(null);
   const [baselineModalOpen, setBaselineModalOpen] = useState(false);
+  const [helpSection, setHelpSection] = useState<HelpSectionId | null>(null);
   const [keytipsVisible, setKeytipsVisible] = useState(false);
   const [clipboardTask, setClipboardTask] = useState<TaskItem | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -213,9 +254,31 @@ export default function App() {
     notify(`Redid: ${cmd.label}`);
   };
 
+  const undoSteps = (count: number) => {
+    const stepsToUndo = Math.min(count, undoStack.current.length);
+    if (stepsToUndo <= 0) return;
+    const popped: ReversibleCommand[] = [];
+    for (let i = 0; i < stepsToUndo; i++) {
+      const cmd = undoStack.current.pop();
+      if (!cmd) break;
+      popped.push(cmd);
+    }
+    setProject((prev) =>
+      popped.reduce((acc, cmd) => scheduleProject(cmd.revert(acc)).project, prev)
+    );
+    popped.forEach((cmd) => redoStack.current.push(cmd));
+    bumpHistory((n) => n + 1);
+    notify(
+      popped.length === 1 ? `Undid: ${popped[0].label}` : `Undid ${popped.length} history steps`
+    );
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Alt' && !e.ctrlKey && !e.metaKey) {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setHelpSection('start');
+      } else if (e.key === 'Alt' && !e.ctrlKey && !e.metaKey) {
         setKeytipsVisible((v) => !v);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -229,6 +292,7 @@ export default function App() {
         notify('Exported MS Project XML (MSPDI 2007)');
       } else if (e.key === 'Escape') {
         setKeytipsVisible(false);
+        setHelpSection(null);
         setBackstageSection(null);
       }
     };
@@ -588,20 +652,69 @@ export default function App() {
         setSettings((s) => ({ ...s, showCritical: !s.showCritical }));
         break;
       case 'level_all': {
-        const res = levelProjectResources(scheduled.project);
-        setProject(res.project);
-        notify(`Leveling complete (${res.shifts} task-day shifts applied)`);
+        const res = levelProjectResourcesWithSteps(scheduled.project);
+        if (res.steps.length === 0) {
+          notify('No resource overallocations needed leveling');
+          break;
+        }
+        const uniqueTasks = new Set(res.steps.map((s) => s.taskId)).size;
+        const stepCommands: ReversibleCommand[] = res.steps.map((step) => ({
+          label: `Delay '${step.taskName}' (${step.oldDelayDays}d → ${step.newDelayDays}d)`,
+          apply: (p) => ({
+            ...p,
+            tasks: p.tasks.map((t) =>
+              t.id === step.taskId ? { ...t, levelingDelayDays: step.newDelayDays } : t
+            ),
+          }),
+          revert: (p) => ({
+            ...p,
+            tasks: p.tasks.map((t) =>
+              t.id === step.taskId ? { ...t, levelingDelayDays: step.oldDelayDays } : t
+            ),
+          }),
+        }));
+        const shiftWord = res.shifts === 1 ? 'shift' : 'shifts';
+        const taskWord = uniqueTasks === 1 ? 'task' : 'tasks';
+        execCommand(
+          createCompoundCommand(
+            `Level Resources (${res.shifts} ${shiftWord} across ${uniqueTasks} ${taskWord})`,
+            stepCommands
+          )
+        );
+        notify(`Leveling complete (${res.shifts} ${shiftWord} — Ctrl+Z undoes entire run)`);
         break;
       }
-      case 'clear_leveling':
-        setProject((prev) =>
-          scheduleProject({
-            ...prev,
-            tasks: prev.tasks.map((t) => ({ ...t, levelingDelayDays: 0 })),
-          }).project
+      case 'clear_leveling': {
+        const affected = project.tasks.filter((t) => t.levelingDelayDays !== 0);
+        if (affected.length === 0) {
+          notify('No leveling delays to clear');
+          break;
+        }
+        const clearCommands: ReversibleCommand[] = affected.map((task) => {
+          const prevDelay = task.levelingDelayDays;
+          return {
+            label: `Clear delay on '${task.name}'`,
+            apply: (p) => ({
+              ...p,
+              tasks: p.tasks.map((t) => (t.id === task.id ? { ...t, levelingDelayDays: 0 } : t)),
+            }),
+            revert: (p) => ({
+              ...p,
+              tasks: p.tasks.map((t) =>
+                t.id === task.id ? { ...t, levelingDelayDays: prevDelay } : t
+              ),
+            }),
+          };
+        });
+        execCommand(
+          createCompoundCommand(
+            `Clear Leveling Delays (${affected.length} ${affected.length === 1 ? 'task' : 'tasks'})`,
+            clearCommands
+          )
         );
-        notify('Cleared leveling delays');
+        notify(`Cleared leveling delays (${affected.length} task${affected.length === 1 ? '' : 's'})`);
         break;
+      }
       case 'add_resource': {
         const id = project.nextResourceId;
         setProject((prev) => ({
@@ -661,11 +774,20 @@ export default function App() {
       case 'project_info':
         setBackstageSection('info');
         break;
+      case 'open_help':
+        setHelpSection('start');
+        break;
+      case 'open_history':
+        setHelpSection('history');
+        break;
+      case 'open_backstage_open':
+        setBackstageSection('open');
+        break;
       case 'open_about':
         setBackstageSection('about');
         break;
       case 'open_shortcuts':
-        notify('Shortcuts: Ctrl+Z Undo · Ctrl+Y Redo · Ctrl+S Export XML · Alt KeyTips');
+        setHelpSection('shortcuts');
         break;
       default:
         notify(`Action ready in exported Linux app (${cmd})`);
@@ -836,6 +958,22 @@ export default function App() {
               notify('Could not parse XML file');
             }
           }}
+          onImportMpp={(bytes, filename) => {
+            try {
+              const res = importMppToProject(bytes, filename);
+              undoStack.current = [];
+              redoStack.current = [];
+              setProject(res.project);
+              setSelectedTaskId(res.project.tasks[0]?.id ?? null);
+              notify(
+                `Imported '${res.project.title}' (${res.format.toUpperCase()}${
+                  res.warningCount ? ` · ${res.warningCount} warning${res.warningCount === 1 ? '' : 's'}` : ''
+                })`
+              );
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Could not import .mpp file');
+            }
+          }}
           onImportJson={handleImportJson}
           onExportXml={handleExportXml}
           onExportCsv={handleExportCsv}
@@ -957,6 +1095,18 @@ export default function App() {
             notify(`Showing ${getBaselineLabel(slot)} on Gantt chart`);
           }}
           onClose={() => setBaselineModalOpen(false)}
+        />
+      )}
+
+      {helpSection && (
+        <HelpPanel
+          initialSection={helpSection}
+          tokens={tokens}
+          undoHistory={[...undoStack.current].reverse().map((c) => c.label)}
+          redoHistory={[...redoStack.current].reverse().map((c) => c.label)}
+          onClose={() => setHelpSection(null)}
+          onAction={handleCommand}
+          onUndoSteps={undoSteps}
         />
       )}
     </div>
