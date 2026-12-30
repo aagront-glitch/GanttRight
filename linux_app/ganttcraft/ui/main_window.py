@@ -39,12 +39,13 @@ from .. import APP_NAME
 from ..core.commands import (
     AddDependencyCommand,
     AddTaskCommand,
+    AssignResourceCommand,
     CommandStack,
     DeleteTaskCommand,
     EditTaskFieldCommand,
     RemoveDependencyCommand,
 )
-from ..core.models import Dependency, LinkType, Project, Resource, ResourceType, Task, get_baseline_label
+from ..core.models import Assignment, Dependency, LinkType, Project, Resource, ResourceType, Task, get_baseline_label
 from ..core.scheduler import Scheduler, level_resources
 from ..io.config_store import (
     COLUMN_LABELS,
@@ -67,6 +68,7 @@ from .icons import make_icon
 from .network_widget import NetworkDiagramWidget
 from .options_dialog import OptionsDialog
 from .ribbon import FluentRibbon, QuickAccessToolbar
+from .task_inspector import TaskInspectorPane
 from .themes import build_qss, get_palette
 
 
@@ -81,6 +83,7 @@ class MainWindow(QMainWindow):
         self.selected_task_id: Optional[int] = self.project.tasks[0].id if self.project.tasks else None
         self._updating_table = False
         self._syncing_scroll = False
+        self._inspector_open = True
         self._status_view_btns: dict[str, QToolButton] = {}
 
         self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
@@ -150,8 +153,8 @@ class MainWindow(QMainWindow):
         gantt_outer = QSplitter(Qt.Orientation.Horizontal)
         gantt_outer.addWidget(self.gantt_split)
         gantt_outer.addWidget(self.inspector)
-        gantt_outer.setSizes([1040, 240])
-        self.inspector.setVisible(True)
+        gantt_outer.setSizes([980, 286])
+        self.inspector.setVisible(self._inspector_open)
         self.views_stack.addWidget(gantt_outer)
 
         # 1: Network diagram
@@ -245,31 +248,57 @@ class MainWindow(QMainWindow):
         self.task_table.verticalScrollBar().setValue(value)
         self._syncing_scroll = False
 
-    def _build_inspector(self) -> QFrame:
-        frame = QFrame()
-        frame.setObjectName("inspectorPane")
-        frame.setMinimumWidth(210)
-        outer = QVBoxLayout(frame)
-        outer.setContentsMargins(12, 10, 12, 12)
-        outer.setSpacing(8)
-        title = QLabel("Task Details")
-        title.setObjectName("inspectorTitle")
-        outer.addWidget(title)
-        layout = QFormLayout()
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-        self.insp_name = QLineEdit()
-        self.insp_dur = QSpinBox()
-        self.insp_dur.setRange(0, 365)
-        self.insp_pct = QSpinBox()
-        self.insp_pct.setRange(0, 100)
-        self.insp_notes = QTextEdit()
-        layout.addRow("Name:", self.insp_name)
-        layout.addRow("Duration (d):", self.insp_dur)
-        layout.addRow("% Complete:", self.insp_pct)
-        layout.addRow("Notes:", self.insp_notes)
-        outer.addLayout(layout, 1)
-        return frame
+    def _build_inspector(self) -> TaskInspectorPane:
+        pane = TaskInspectorPane(self.config.theme)
+        pane.field_edited.connect(self._on_inspector_field_edited)
+        pane.duration_edited.connect(self._on_inspector_duration_edited)
+        pane.remove_link_requested.connect(self._on_inspector_remove_link)
+        pane.assign_resource_requested.connect(self._on_inspector_assign_resource)
+        pane.remove_assignment_requested.connect(self._on_inspector_remove_assignment)
+        return pane
+
+    def _on_inspector_field_edited(self, task_id: int, field_name: str, value: object) -> None:
+        task = self.project.get_task(task_id)
+        if task is None or getattr(task, field_name, None) == value:
+            return
+        self.commands.push(EditTaskFieldCommand(task_id, field_name, value), self.project)
+        self.refresh_all()
+
+    def _on_inspector_duration_edited(self, task_id: int, mins: int, is_milestone: bool) -> None:
+        task = self.project.get_task(task_id)
+        if task is None:
+            return
+        if task.duration_minutes != mins:
+            self.commands.push(EditTaskFieldCommand(task_id, "duration_minutes", mins), self.project)
+        if task.milestone != is_milestone:
+            self.commands.push(EditTaskFieldCommand(task_id, "milestone", is_milestone), self.project)
+        self.refresh_all()
+
+    def _on_inspector_remove_link(self, succ_id: int, pred_id: int) -> None:
+        self.commands.push(RemoveDependencyCommand(succ_id, pred_id), self.project)
+        self.refresh_all()
+
+    def _on_inspector_assign_resource(self, task_id: int, resource_id: int, units: float) -> None:
+        if any(a.task_id == task_id and a.resource_id == resource_id for a in self.project.assignments):
+            return
+        asn = Assignment(
+            id=self.project.allocate_assignment_id(),
+            task_id=task_id,
+            resource_id=resource_id,
+            units=units,
+        )
+        self.commands.push(AssignResourceCommand(asn), self.project)
+        self.refresh_all()
+
+    def _on_inspector_remove_assignment(self, assignment_id: int) -> None:
+        self.project.assignments = [a for a in self.project.assignments if a.id != assignment_id]
+        self.refresh_all()
+
+    def _set_inspector_open(self, visible: bool) -> None:
+        self._inspector_open = visible
+        self.inspector.setVisible(visible)
+        self.ribbon.set_toggled("toggle_inspector", visible)
+        self.ribbon.set_toggled("inspect_task", visible)
 
     def _bind_shortcuts(self) -> None:
         QShortcut(QKeySequence("Ctrl+S"), self, activated=lambda: self.handle_command("save"))
@@ -284,7 +313,9 @@ class MainWindow(QMainWindow):
         self.qat.set_title(self.project.title)
         self.ribbon.rebuild(self.config.ribbon, pal.text, pal.accent)
         self.ribbon.set_toggled("toggle_critical", self.gantt_chart.show_critical)
-        self.ribbon.set_toggled("toggle_inspector", self.inspector.isVisible())
+        self.ribbon.set_toggled("toggle_inspector", self._inspector_open)
+        self.ribbon.set_toggled("inspect_task", self._inspector_open)
+        self.inspector.apply_theme(self.config.theme)
         self._refresh_status_view_icons()
         self.gantt_chart.theme = self.config.theme
         self.network_widget.theme = self.config.theme
@@ -490,6 +521,12 @@ class MainWindow(QMainWindow):
             f"{len(self.project.tasks)} tasks · {len(result.critical_task_ids)} critical · "
             f"Finish {result.project_finish.strftime('%b %d, %Y')}"
         )
+        sel_task = self.project.get_task(self.selected_task_id) if self.selected_task_id is not None else None
+        if sel_task is None and self.project.tasks:
+            sel_task = self.project.tasks[0]
+            self.selected_task_id = sel_task.id
+        self.gantt_chart.selected_task_id = sel_task.id if sel_task else None
+        self.inspector.set_task(sel_task, self.project, fs)
 
     def _on_task_row_changed(self, row: int) -> None:
         offset = 1 if self.config.file_settings.show_project_summary_task else 0
@@ -499,10 +536,7 @@ class MainWindow(QMainWindow):
             self.selected_task_id = task.id
             self.gantt_chart.selected_task_id = task.id
             self.gantt_chart.update()
-            self.insp_name.setText(task.name)
-            self.insp_dur.setValue(int(round(task.effective_duration_minutes() / self.project.minutes_per_day)))
-            self.insp_pct.setValue(task.percent_complete)
-            self.insp_notes.setPlainText(task.notes)
+            self.inspector.set_task(task, self.project, self.config.file_settings)
 
     def _select_task_by_id(self, tid: int) -> None:
         offset = 1 if self.config.file_settings.show_project_summary_task else 0
@@ -581,10 +615,8 @@ class MainWindow(QMainWindow):
         elif cmd == "view_report":
             self.root_stack.setCurrentIndex(0)
             self.views_stack.setCurrentIndex(4)
-        elif cmd == "toggle_inspector":
-            vis = not self.inspector.isVisible()
-            self.inspector.setVisible(vis)
-            self.ribbon.set_toggled("toggle_inspector", vis)
+        elif cmd in ("toggle_inspector", "inspect_task"):
+            self._set_inspector_open(not self._inspector_open)
         elif cmd == "toggle_critical":
             self.gantt_chart.show_critical = not self.gantt_chart.show_critical
             self.ribbon.set_toggled("toggle_critical", self.gantt_chart.show_critical)
@@ -748,7 +780,10 @@ class MainWindow(QMainWindow):
             if not chosen:
                 return
             target = Path(chosen)
-        target.write_text(export_msp_xml(self.project), encoding="utf-8")
+        target.write_text(
+            export_msp_xml(self.project, duration_unit=self.config.file_settings.duration_unit),
+            encoding="utf-8",
+        )
         self.current_file = target
         self.last_saved_at = datetime.now()
         self._record_recent(target)
@@ -760,7 +795,10 @@ class MainWindow(QMainWindow):
     def _export_csv(self) -> None:
         chosen, _ = QFileDialog.getSaveFileName(self, "Export Tasks CSV", f"{self.project.title}.csv", "CSV (*.csv)")
         if chosen:
-            Path(chosen).write_text(export_tasks_csv(self.project), encoding="utf-8")
+            Path(chosen).write_text(
+                export_tasks_csv(self.project, file_settings=self.config.file_settings),
+                encoding="utf-8",
+            )
             self.status_selection.setText(f"Exported {Path(chosen).name}")
 
     def _export_pdf(self) -> None:

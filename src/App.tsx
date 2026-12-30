@@ -225,8 +225,8 @@ export default function App() {
         redo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        triggerDownload(`${project.title.replace(/\s+/g, '_')}.xml`, exportProjectToMspXml(scheduled.project), 'application/xml');
-        notify('Exported MS Project XML');
+        handleExportXml();
+        notify('Exported MS Project XML (MSPDI 2007)');
       } else if (e.key === 'Escape') {
         setKeytipsVisible(false);
         setBackstageSection(null);
@@ -443,21 +443,32 @@ export default function App() {
     }
   };
 
+  const getExportOpts = () => ({
+    durationUnit: settings.fileSettings.durationUnit,
+    hoursPerDay: settings.fileSettings.workingTime.hoursPerDay,
+    daysPerWeek: settings.fileSettings.workingTime.daysPerWeek,
+    workingWeekdays: settings.fileSettings.workingTime.workingWeekdays,
+    morningStart: settings.fileSettings.workingTime.morningStart,
+    morningEnd: settings.fileSettings.workingTime.morningEnd,
+    afternoonStart: settings.fileSettings.workingTime.afternoonStart,
+    afternoonEnd: settings.fileSettings.workingTime.afternoonEnd,
+  });
+
   const handleExportXml = (customTitle?: string) => {
     const title = customTitle?.trim() || project.title;
     triggerDownload(
       `${title.replace(/\s+/g, '_')}.xml`,
-      exportProjectToMspXml({ ...scheduled.project, title }),
+      exportProjectToMspXml({ ...scheduled.project, title }, getExportOpts()),
       'application/xml'
     );
-    notify('Exported MS Project XML');
+    notify('Exported MS Project XML (MSPDI 2007)');
   };
 
   const handleExportCsv = (customTitle?: string) => {
     const title = customTitle?.trim() || project.title;
     triggerDownload(
       `${title.replace(/\s+/g, '_')}.csv`,
-      exportProjectToCsv({ ...scheduled.project, title }),
+      exportProjectToCsv({ ...scheduled.project, title }, getExportOpts()),
       'text/csv'
     );
     notify('Exported Task Schedule CSV');

@@ -1,0 +1,103 @@
+1/5 Creating isolated build venv...
+Requirement already satisfied: pip in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (26.3.1)
+Requirement already satisfied: PyQt6==6.7.1 in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from -r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 1)) (6.7.1)
+Requirement already satisfied: pytest==8.3.3 in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from -r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 2)) (8.3.3)
+Requirement already satisfied: pyinstaller==6.10.0 in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from -r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 3)) (6.10.0)
+Requirement already satisfied: PyQt6-sip<14,>=13.8 in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from PyQt6==6.7.1->-r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 1)) (13.13.2)
+Requirement already satisfied: PyQt6-Qt6<6.8.0,>=6.7.0 in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from PyQt6==6.7.1->-r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 1)) (6.7.3)
+Requirement already satisfied: iniconfig in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from pytest==8.3.3->-r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 2)) (2.3.1)
+Requirement already satisfied: packaging in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from pytest==8.3.3->-r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 2)) (26.4)
+Requirement already satisfied: pluggy<2,>=1.5 in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from pytest==8.3.3->-r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 2)) (1.7.0)
+Requirement already satisfied: setuptools>=42.0.0 in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from pyinstaller==6.10.0->-r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 3)) (84.2.1)
+Requirement already satisfied: altgraph in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from pyinstaller==6.10.0->-r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 3)) (0.17.5)
+Requirement already satisfied: pyinstaller-hooks-contrib>=2024.8 in /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages (from pyinstaller==6.10.0->-r /home/tony/Desktop/GanttRight-1.0.0-linux/requirements.txt (line 3)) (2026.11)
+2/5 Running test suite before packaging...
+test_csv_export (test_io_and_config.TestIoAndConfig.test_csv_export) ... ok
+test_file_settings_persistence_and_units (test_io_and_config.TestIoAndConfig.test_file_settings_persistence_and_units) ... ok
+test_mpx_fixture_import (test_io_and_config.TestIoAndConfig.test_mpx_fixture_import) ... ok
+test_msp_xml_fixture_round_trip (test_io_and_config.TestIoAndConfig.test_msp_xml_fixture_round_trip) ... ok
+test_ribbon_customization_persistence (test_io_and_config.TestIoAndConfig.test_ribbon_customization_persistence) ... ok
+test_calendar_skips_weekend_and_holiday (test_scheduler.TestScheduler.test_calendar_skips_weekend_and_holiday) ... ok
+test_command_stack_undo_redo (test_scheduler.TestScheduler.test_command_stack_undo_redo) ... ok
+test_constraint_snet_and_deadline_flag (test_scheduler.TestScheduler.test_constraint_snet_and_deadline_flag) ... ok
+test_critical_path_and_float (test_scheduler.TestScheduler.test_critical_path_and_float) ... ok
+test_dependency_types_ss_ff_sf_and_lag_lead (test_scheduler.TestScheduler.test_dependency_types_ss_ff_sf_and_lag_lead) ... ok
+test_effort_mode_and_contour_weights (test_scheduler.TestScheduler.test_effort_mode_and_contour_weights) ... ok
+test_multiple_baselines_and_timestamps (test_scheduler.TestScheduler.test_multiple_baselines_and_timestamps) ... ok
+test_resource_leveling_resolves_overallocation (test_scheduler.TestScheduler.test_resource_leveling_resolves_overallocation) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.017s
+
+OK
+3/5 Building standalone bundle with PyInstaller...
+75 INFO: PyInstaller: 6.10.0, contrib hooks: 2026.11
+75 INFO: Python: 3.12.3
+79 INFO: Platform: Linux-6.8.0-163-generic-x86_64-with-glibc2.39
+79 INFO: Python environment: /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build
+80 INFO: wrote /home/tony/Desktop/GanttRight-1.0.0-linux/build/ganttcraft.spec
+81 INFO: Removing temporary files and cleaning cache in /home/tony/.cache/pyinstaller
+88 INFO: Module search paths (PYTHONPATH):
+['/usr/lib/python312.zip',
+ '/usr/lib/python3.12',
+ '/usr/lib/python3.12/lib-dynload',
+ '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages',
+ '/home/tony/Desktop/GanttRight-1.0.0-linux']
+267 INFO: Appending 'datas' from .spec
+268 INFO: checking Analysis
+268 INFO: Building Analysis because Analysis-00.toc is non existent
+268 INFO: Running Analysis Analysis-00.toc
+268 INFO: Target bytecode optimization level: 0
+268 INFO: Initializing module dependency graph...
+270 INFO: Caching module graph hooks...
+291 INFO: Analyzing base_library.zip ...
+1294 INFO: Processing standard module hook 'hook-heapq.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks'
+1435 INFO: Processing standard module hook 'hook-encodings.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks'
+3634 INFO: Processing standard module hook 'hook-pickle.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks'
+5929 INFO: Caching module dependency graph...
+6049 INFO: Looking for Python shared library...
+6147 INFO: Using Python shared library: /lib/x86_64-linux-gnu/libpython3.12.so
+6147 INFO: Analyzing /home/tony/Desktop/GanttRight-1.0.0-linux/ganttcraft/main.py
+6157 INFO: Processing standard module hook 'hook-PyQt6.QtCore.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks'
+6363 INFO: Processing standard module hook 'hook-PyQt6.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks'
+6364 INFO: Processing standard module hook 'hook-PyQt6.QtGui.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks'
+8084 INFO: Processing standard module hook 'hook-PyQt6.QtWidgets.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks'
+8215 INFO: Processing module hooks (post-graph stage)...
+8228 INFO: Processing standard module hook 'hook-PyQt6.QtDBus.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks'
+8359 INFO: Performing binary vs. data reclassification (137 entries)
+8708 INFO: Looking for ctypes DLLs
+8722 INFO: Analyzing run-time hooks ...
+8725 INFO: Including run-time hook 'pyi_rth_inspect.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks/rthooks'
+8727 INFO: Including run-time hook 'pyi_rth_pkgutil.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks/rthooks'
+8730 INFO: Including run-time hook 'pyi_rth_pyqt6.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks/rthooks'
+8732 INFO: Processing pre-find-module-path hook 'hook-_pyi_rth_utils.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks/pre_find_module_path'
+8734 INFO: Processing standard module hook 'hook-_pyi_rth_utils.py' from '/home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/hooks'
+8745 INFO: Looking for dynamic libraries
+14213 INFO: Warnings written to /home/tony/Desktop/GanttRight-1.0.0-linux/build/pyinstaller/ganttcraft/warn-ganttcraft.txt
+14229 INFO: Graph cross-reference written to /home/tony/Desktop/GanttRight-1.0.0-linux/build/pyinstaller/ganttcraft/xref-ganttcraft.html
+14249 INFO: checking PYZ
+14249 INFO: Building PYZ because PYZ-00.toc is non existent
+14249 INFO: Building PYZ (ZlibArchive) /home/tony/Desktop/GanttRight-1.0.0-linux/build/pyinstaller/ganttcraft/PYZ-00.pyz
+14527 INFO: Building PYZ (ZlibArchive) /home/tony/Desktop/GanttRight-1.0.0-linux/build/pyinstaller/ganttcraft/PYZ-00.pyz completed successfully.
+14557 INFO: checking PKG
+14557 INFO: Building PKG because PKG-00.toc is non existent
+14557 INFO: Building PKG (CArchive) ganttcraft.pkg
+14583 INFO: Building PKG (CArchive) ganttcraft.pkg completed successfully.
+14584 INFO: Bootloader /home/tony/Desktop/GanttRight-1.0.0-linux/.venv-build/lib/python3.12/site-packages/PyInstaller/bootloader/Linux-64bit-intel/run
+14584 INFO: checking EXE
+14584 INFO: Building EXE because EXE-00.toc is non existent
+14584 INFO: Building EXE from EXE-00.toc
+14584 INFO: Copying bootloader EXE to /home/tony/Desktop/GanttRight-1.0.0-linux/build/pyinstaller/ganttcraft/ganttcraft
+14585 INFO: Appending PKG archive to custom ELF section in EXE
+14606 INFO: Building EXE from EXE-00.toc completed successfully.
+14610 INFO: checking COLLECT
+14610 INFO: Building COLLECT because COLLECT-00.toc is non existent
+14610 INFO: Removing dir /home/tony/Desktop/GanttRight-1.0.0-linux/dist/ganttcraft
+14680 INFO: Building COLLECT COLLECT-00.toc
+15223 INFO: Building COLLECT COLLECT-00.toc completed successfully.
+4/5 Assembling AppDir with desktop entry, icon, and AppStream metainfo...
+5/5 Packaging /home/tony/Desktop/GanttRight-1.0.0-linux/GanttRight-1.0.0-x86_64.AppImage...
+appimagetool not found on PATH. Install from https://github.com/AppImage/appimagetool
+Staged AppDir is ready at: /home/tony/Desktop/GanttRight-1.0.0-linux/build/GanttRight.AppDir
+You can test the standalone binary directly via: /home/tony/Desktop/GanttRight-1.0.0-linux/build/GanttRight.AppDir/AppRun
+

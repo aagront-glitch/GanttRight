@@ -79,7 +79,7 @@ COMMAND_LABELS: Dict[str, str] = {
     "open_shortcuts": "Shortcuts",
 }
 
-TOGGLEABLE_COMMANDS = {"toggle_critical", "toggle_inspector"}
+TOGGLEABLE_COMMANDS = {"toggle_critical", "toggle_inspector", "inspect_task"}
 
 
 class QuickAccessToolbar(QFrame):
@@ -183,6 +183,7 @@ class FluentRibbon(QFrame):
         self._toggled_states: Dict[str, bool] = {
             "toggle_critical": True,
             "toggle_inspector": True,
+            "inspect_task": True,
         }
         self._cmd_buttons: Dict[str, List[QToolButton]] = {}
         self._tab_group = QButtonGroup(self)

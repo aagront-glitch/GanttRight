@@ -171,8 +171,8 @@ class BackstageView(QWidget):
             layout.addWidget(self._recent_list)
         elif key == "export":
             for act, desc in [
-                ("export_xml", "Export MS Project XML (MSPDI compatible)"),
-                ("export_csv", "Export Tasks & Resources as CSV"),
+                ("export_xml", "Export MS Project 2007 XML (mspdi_pj12.xsd)"),
+                ("export_csv", "Export Task Sheet CSV (all populated columns)"),
                 ("export_pdf", "Render Schedule Report to PDF"),
             ]:
                 btn = QPushButton(desc)

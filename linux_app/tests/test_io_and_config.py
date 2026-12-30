@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from ganttcraft.core.models import LinkType
+from ganttcraft.core.models import ConstraintType, LinkType, ResourceType, ScheduleMode
 from ganttcraft.io.config_store import (
     AppConfig,
     FileSettingsConfig,
@@ -42,10 +45,56 @@ class TestIoAndConfig(unittest.TestCase):
         self.assertEqual(t3.dependencies[0].lag_minutes, 480)  # 4800 tenths -> 480 min
 
         exported = export_msp_xml(project)
+        self.assertIn('http://schemas.microsoft.com/project/2007/mspdi_pj12.xsd', exported)
+        self.assertIn('<SaveVersion>12</SaveVersion>', exported)
         reimported = import_msp_xml(exported)
         self.assertEqual(reimported.title, project.title)
         self.assertEqual(len(reimported.tasks), len(project.tasks))
         self.assertEqual(reimported.get_task(3).dependencies[0].lag_minutes, 480)
+
+    def test_mspdi_2007_element_order_and_enum_translations(self) -> None:
+        raw_xml = (FIXTURES / "sample_msp.xml").read_text(encoding="utf-8")
+        project = import_msp_xml(raw_xml)
+        t2 = project.get_task(2)
+        assert t2 is not None
+        t2.constraint_type = ConstraintType.SNET
+        t2.schedule_mode = ScheduleMode.FIXED_WORK
+        t2.notes = "Check <xml> & escaping"
+        project.resources[0].resource_type = ResourceType.MATERIAL
+
+        exported = export_msp_xml(project, duration_unit="hours")
+        root = ET.fromstring(exported)
+        local = lambda tag: tag.split("}", 1)[1] if "}" in tag else tag  # noqa: E731
+
+        # Verify strict top-level ordering in mspdi_pj12.xsd
+        top_tags = [local(el.tag) for el in root]
+        self.assertLess(top_tags.index("Company" if "Company" in top_tags else "SaveVersion"), top_tags.index("Author"))
+        self.assertLess(top_tags.index("StartDate"), top_tags.index("FinishDate"))
+        self.assertLess(top_tags.index("Calendars"), top_tags.index("Tasks"))
+        self.assertLess(top_tags.index("Tasks"), top_tags.index("Resources"))
+        self.assertLess(top_tags.index("Resources"), top_tags.index("Assignments"))
+        self.assertNotIn("Notes", top_tags)  # Project Notes must live on UID 0 task in MSPDI 2007
+
+        # Verify synthetic UID 0 summary task exists first
+        tasks_el = next(el for el in root if local(el.tag) == "Tasks")
+        first_uid = next(c.text for c in tasks_el[0] if local(c.tag) == "UID")
+        self.assertEqual(first_uid, "0")
+
+        # Verify translated enums round-trip accurately
+        t2_el = tasks_el[2]
+        t2_tags = [local(el.tag) for el in t2_el]
+        self.assertLess(t2_tags.index("Duration"), t2_tags.index("DurationFormat"))
+        self.assertLess(t2_tags.index("TotalSlack"), t2_tags.index("PercentComplete"))
+        self.assertLess(t2_tags.index("PercentComplete"), t2_tags.index("ConstraintType"))
+        self.assertLess(t2_tags.index("ConstraintType"), t2_tags.index("Notes"))
+
+        reimported = import_msp_xml(exported)
+        rt2 = reimported.get_task(2)
+        assert rt2 is not None
+        self.assertEqual(rt2.constraint_type, ConstraintType.SNET)
+        self.assertEqual(rt2.schedule_mode, ScheduleMode.FIXED_WORK)
+        self.assertEqual(rt2.notes, "Check <xml> & escaping")
+        self.assertEqual(reimported.resources[0].resource_type, ResourceType.MATERIAL)
 
     def test_mpx_fixture_import(self) -> None:
         raw_mpx = (FIXTURES / "sample_legacy.mpx").read_text(encoding="utf-8")
@@ -60,9 +109,20 @@ class TestIoAndConfig(unittest.TestCase):
     def test_csv_export(self) -> None:
         raw_xml = (FIXTURES / "sample_msp.xml").read_text(encoding="utf-8")
         project = import_msp_xml(raw_xml)
+        project.get_task(2).notes = "Kickoff, API spec"
         tasks_csv = export_tasks_csv(project)
         res_csv = export_resources_csv(project)
+        rows = list(csv.reader(io.StringIO(tasks_csv)))
+        headers = rows[0]
+        # Populated columns must be present
+        for expected in ("ID", "WBS", "Task Name", "Duration", "% Complete", "Predecessors", "Resources", "Notes"):
+            self.assertIn(expected, headers)
+        # Empty exposable columns must be omitted automatically
+        for empty_col in ("Deadline", "Fixed Cost", "Leveling Delay", "Baseline Start"):
+            self.assertNotIn(empty_col, headers)
         self.assertIn("Design API", tasks_csv)
+        self.assertIn("Alex Rivera", tasks_csv)
+        self.assertIn("Kickoff, API spec", tasks_csv)
         self.assertIn("Alex Rivera", res_csv)
 
     def test_ribbon_customization_persistence(self) -> None:

@@ -312,181 +312,587 @@ export function levelProjectResources(project: ProjectData): { project: ProjectD
   return { project: scheduleProject(working).project, shifts };
 }
 
-export function exportProjectToMspXml(project: ProjectData): string {
+const MSP_NS = 'http://schemas.microsoft.com/project';
+const MSP_SCHEMA_LOC = 'http://schemas.microsoft.com/project http://schemas.microsoft.com/project/2007/mspdi_pj12.xsd';
+
+const LINK_TO_INT: Record<string, number> = { FF: 0, FS: 1, SF: 2, SS: 3 };
+const INT_TO_LINK: Record<number, 'FF' | 'FS' | 'SF' | 'SS'> = { 0: 'FF', 1: 'FS', 2: 'SF', 3: 'SS' };
+
+const CONSTRAINT_TO_INT: Record<string, number> = {
+  ASAP: 0,
+  ALAP: 1,
+  MSO: 2,
+  MFO: 3,
+  SNET: 4,
+  SNLT: 5,
+  FNET: 6,
+  FNLT: 7,
+};
+const INT_TO_CONSTRAINT: Record<number, TaskItem['constraintType']> = {
+  0: 'ASAP',
+  1: 'ALAP',
+  2: 'MSO',
+  3: 'MFO',
+  4: 'SNET',
+  5: 'SNLT',
+  6: 'FNET',
+  7: 'FNLT',
+};
+
+const MODE_TO_INT: Record<string, number> = {
+  fixed_units: 0,
+  fixed_duration: 1,
+  fixed_work: 2,
+};
+const INT_TO_MODE: Record<number, TaskItem['scheduleMode']> = {
+  0: 'fixed_units',
+  1: 'fixed_duration',
+  2: 'fixed_work',
+};
+
+const CONTOUR_TO_INT: Record<string, number> = {
+  flat: 0,
+  back_loaded: 1,
+  front_loaded: 2,
+  bell: 6,
+};
+const INT_TO_CONTOUR: Record<number, 'flat' | 'back_loaded' | 'front_loaded' | 'bell'> = {
+  0: 'flat',
+  1: 'back_loaded',
+  2: 'front_loaded',
+  6: 'bell',
+};
+
+const UNIT_TO_DURATION_FORMAT: Record<string, number> = {
+  minutes: 3,
+  hours: 5,
+  days: 7,
+  weeks: 9,
+};
+
+function fmtIsoDateTime(d: Date, hour = 9, minute = 0): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(hour).padStart(2, '0');
+  const mm = String(minute).padStart(2, '0');
+  return `${y}-${m}-${day}T${hh}:${mm}:00`;
+}
+
+function fmtIsoDurationFromMinutes(minutes: number): string {
+  const total = Math.max(0, Math.round(minutes));
+  const hrs = Math.floor(total / 60);
+  const mins = total % 60;
+  return `PT${hrs}H${mins}M0S`;
+}
+
+function parseIsoDurationMinutes(raw: string): number {
+  const m = raw.trim().match(/^(-)?P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/);
+  if (!m) return 0;
+  const sign = m[1] ? -1 : 1;
+  const days = Number(m[2] || 0);
+  const hrs = Number(m[3] || 0);
+  const mins = Number(m[4] || 0);
+  const secs = Number(m[5] || 0);
+  return sign * (days * 1440 + hrs * 60 + mins + (secs >= 30 ? 1 : 0));
+}
+
+function fmtHumanDuration(minutes: number, unit: string, hoursPerDay: number, daysPerWeek: number): string {
+  const hpd = Math.max(1, hoursPerDay || 8);
+  const dpw = Math.max(1, daysPerWeek || 5);
+  let val = minutes / (60 * hpd);
+  let suffix = 'd';
+  if (unit === 'minutes') {
+    val = minutes;
+    suffix = 'm';
+  } else if (unit === 'hours') {
+    val = minutes / 60;
+    suffix = 'h';
+  } else if (unit === 'weeks') {
+    val = minutes / (60 * hpd * dpw);
+    suffix = 'w';
+  }
+  const rounded = Math.round(val * 100) / 100;
+  const numStr = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace(/\.0$/, '');
+  return `${numStr}${suffix}`;
+}
+
+export interface ExportOptions {
+  durationUnit?: 'minutes' | 'hours' | 'days' | 'weeks';
+  hoursPerDay?: number;
+  daysPerWeek?: number;
+  workingWeekdays?: number[]; // 0=Sun..6=Sat
+  morningStart?: string;
+  morningEnd?: string;
+  afternoonStart?: string;
+  afternoonEnd?: string;
+}
+
+export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions = {}): string {
   const esc = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const linkMap: Record<string, number> = { FF: 0, FS: 1, SF: 2, SS: 3 };
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const hpd = Math.max(1, opts.hoursPerDay ?? 8);
+  const minsPerDay = Math.round(hpd * 60);
+  const workingWeekdays = opts.workingWeekdays?.length ? opts.workingWeekdays : [1, 2, 3, 4, 5];
+  const dpw = Math.max(1, opts.daysPerWeek ?? workingWeekdays.length);
+  const minsPerWeek = minsPerDay * dpw;
+  const durFmt = UNIT_TO_DURATION_FORMAT[opts.durationUnit ?? 'days'] ?? 7;
+  const mStart = (opts.morningStart ?? '09:00').length === 5 ? `${opts.morningStart ?? '09:00'}:00` : opts.morningStart ?? '09:00:00';
+  const mEnd = (opts.morningEnd ?? '12:00').length === 5 ? `${opts.morningEnd ?? '12:00'}:00` : opts.morningEnd ?? '12:00:00';
+  const aStart = (opts.afternoonStart ?? '13:00').length === 5 ? `${opts.afternoonStart ?? '13:00'}:00` : opts.afternoonStart ?? '13:00:00';
+  const aEnd = (opts.afternoonEnd ?? '18:00').length === 5 ? `${opts.afternoonEnd ?? '18:00'}:00` : opts.afternoonEnd ?? '18:00:00';
+
+  const scheduled = scheduleProject(project, hpd).project;
+  const nowStr = fmtIsoDateTime(new Date(), new Date().getHours(), new Date().getMinutes());
+  const maxFinishDay = Math.max(0, ...scheduled.tasks.map((t) => t.earlyFinishDay));
+  const startDt = addWorkingDaysToDate(scheduled.startDate, 0, scheduled.holidays, workingWeekdays);
+  const finishDt = addWorkingDaysToDate(scheduled.startDate, maxFinishDay, scheduled.holidays, workingWeekdays);
+  const statusDt = addWorkingDaysToDate(scheduled.startDate, scheduled.statusDateDay || 0, scheduled.holidays, workingWeekdays);
+
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<Project xmlns="http://schemas.microsoft.com/project">',
-    `  <Title>${esc(project.title)}</Title>`,
-    `  <Author>${esc(project.author)}</Author>`,
-    `  <StartDate>${project.startDate}T09:00:00</StartDate>`,
-    '  <MinutesPerDay>480</MinutesPerDay>',
-    '  <Tasks>',
+    `<Project xmlns="${MSP_NS}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${MSP_SCHEMA_LOC}">`,
+    '  <SaveVersion>12</SaveVersion>',
+    `  <Name>${esc(scheduled.title)}.xml</Name>`,
+    `  <Title>${esc(scheduled.title)}</Title>`,
+    ...(scheduled.company ? [`  <Company>${esc(scheduled.company)}</Company>`] : []),
+    ...(scheduled.author ? [`  <Author>${esc(scheduled.author)}</Author>`] : []),
+    `  <CreationDate>${nowStr}</CreationDate>`,
+    `  <LastSaved>${nowStr}</LastSaved>`,
+    '  <ScheduleFromStart>1</ScheduleFromStart>',
+    `  <StartDate>${fmtIsoDateTime(startDt, 9, 0)}</StartDate>`,
+    `  <FinishDate>${fmtIsoDateTime(finishDt, 18, 0)}</FinishDate>`,
+    '  <FYStartDate>1</FYStartDate>',
+    '  <CriticalSlackLimit>0</CriticalSlackLimit>',
+    '  <CurrencyDigits>2</CurrencyDigits>',
+    '  <CurrencySymbol>$</CurrencySymbol>',
+    '  <CalendarUID>1</CalendarUID>',
+    `  <DefaultStartTime>${mStart}</DefaultStartTime>`,
+    `  <DefaultFinishTime>${aEnd}</DefaultFinishTime>`,
+    `  <MinutesPerDay>${minsPerDay}</MinutesPerDay>`,
+    `  <MinutesPerWeek>${minsPerWeek}</MinutesPerWeek>`,
+    '  <DaysPerMonth>20</DaysPerMonth>',
+    '  <DefaultTaskType>1</DefaultTaskType>',
+    `  <DurationFormat>${durFmt}</DurationFormat>`,
+    '  <WorkFormat>2</WorkFormat>',
+    '  <EditableActualCosts>0</EditableActualCosts>',
+    '  <HonorConstraints>0</HonorConstraints>',
+    ...(scheduled.statusDateDay ? [`  <StatusDate>${fmtIsoDateTime(statusDt, 9, 0)}</StatusDate>`] : []),
+    '  <Calendars>',
+    '    <Calendar>',
+    '      <UID>1</UID>',
+    '      <Name>Standard</Name>',
+    '      <IsBaseCalendar>1</IsBaseCalendar>',
+    '      <BaseCalendarUID>-1</BaseCalendarUID>',
+    '      <WeekDays>',
   ];
-  project.tasks.forEach((t, idx) => {
+
+  // MSPDI DayType: 1=Sun, 2=Mon .. 7=Sat
+  const activeSet = new Set(workingWeekdays);
+  for (let jsDay = 0; jsDay <= 6; jsDay += 1) {
+    const isWorking = activeSet.has(jsDay);
+    lines.push('        <WeekDay>');
+    lines.push(`          <DayType>${jsDay + 1}</DayType>`);
+    lines.push(`          <DayWorking>${isWorking ? 1 : 0}</DayWorking>`);
+    if (isWorking) {
+      lines.push('          <WorkingTimes>');
+      lines.push(`            <WorkingTime><FromTime>${mStart}</FromTime><ToTime>${mEnd}</ToTime></WorkingTime>`);
+      lines.push(`            <WorkingTime><FromTime>${aStart}</FromTime><ToTime>${aEnd}</ToTime></WorkingTime>`);
+      lines.push('          </WorkingTimes>');
+    }
+    lines.push('        </WeekDay>');
+  }
+  for (const hol of scheduled.holidays) {
+    lines.push('        <WeekDay>');
+    lines.push('          <DayType>0</DayType>');
+    lines.push('          <DayWorking>0</DayWorking>');
+    lines.push(`          <TimePeriod><FromDate>${hol}T00:00:00</FromDate><ToDate>${hol}T23:59:00</ToDate></TimePeriod>`);
+    lines.push('        </WeekDay>');
+  }
+  lines.push('      </WeekDays>', '    </Calendar>', '  </Calendars>', '  <Tasks>');
+
+  // Synthetic UID 0 project summary task per MSPDI 2007
+  const leafTasks = scheduled.tasks.filter((t) => !t.summary && !t.milestone);
+  const totalLeafDur = leafTasks.reduce((acc, t) => acc + Math.max(0, t.durationDays), 0);
+  const projPct =
+    totalLeafDur > 0
+      ? Math.round(leafTasks.reduce((acc, t) => acc + t.percentComplete * Math.max(0, t.durationDays), 0) / totalLeafDur)
+      : 0;
+  const totalWorkMins = leafTasks.reduce((acc, t) => acc + Math.max(0, t.workHours) * 60, 0);
+  lines.push(
+    '    <Task>',
+    '      <UID>0</UID>',
+    '      <ID>0</ID>',
+    `      <Name>${esc(scheduled.title)}</Name>`,
+    '      <Type>1</Type>',
+    '      <IsNull>0</IsNull>',
+    '      <WBS>0</WBS>',
+    '      <OutlineNumber>0</OutlineNumber>',
+    '      <OutlineLevel>0</OutlineLevel>',
+    '      <Priority>500</Priority>',
+    `      <Start>${fmtIsoDateTime(startDt, 9, 0)}</Start>`,
+    `      <Finish>${fmtIsoDateTime(finishDt, 18, 0)}</Finish>`,
+    `      <Duration>${fmtIsoDurationFromMinutes(maxFinishDay * minsPerDay)}</Duration>`,
+    `      <DurationFormat>${durFmt}</DurationFormat>`,
+    `      <Work>${fmtIsoDurationFromMinutes(totalWorkMins)}</Work>`,
+    '      <EffortDriven>0</EffortDriven>',
+    '      <Milestone>0</Milestone>',
+    '      <Summary>1</Summary>',
+    '      <Critical>1</Critical>',
+    `      <PercentComplete>${projPct}</PercentComplete>`,
+    '    </Task>'
+  );
+
+  // Strict MSPDI 2007 Task child ordering
+  scheduled.tasks.forEach((t, idx) => {
+    const tStart = addWorkingDaysToDate(scheduled.startDate, t.earlyStartDay, scheduled.holidays, workingWeekdays);
+    const tFinish = addWorkingDaysToDate(scheduled.startDate, t.earlyFinishDay, scheduled.holidays, workingWeekdays);
+    const tLateStart = addWorkingDaysToDate(scheduled.startDate, t.lateStartDay, scheduled.holidays, workingWeekdays);
+    const tLateFinish = addWorkingDaysToDate(scheduled.startDate, t.lateFinishDay, scheduled.holidays, workingWeekdays);
+    const durMins = t.milestone ? 0 : Math.round(t.durationDays * minsPerDay);
+    const slackTenths = Math.round(t.totalSlackDays * minsPerDay * 10);
+
     lines.push('    <Task>');
     lines.push(`      <UID>${t.id}</UID>`);
     lines.push(`      <ID>${idx + 1}</ID>`);
     lines.push(`      <Name>${esc(t.name)}</Name>`);
+    lines.push(`      <Type>${MODE_TO_INT[t.scheduleMode] ?? 1}</Type>`);
+    lines.push('      <IsNull>0</IsNull>');
+    lines.push(`      <WBS>${esc(t.wbs)}</WBS>`);
+    lines.push(`      <OutlineNumber>${esc(t.wbs || String(idx + 1))}</OutlineNumber>`);
     lines.push(`      <OutlineLevel>${t.outlineLevel + 1}</OutlineLevel>`);
-    lines.push(`      <WBS>${t.wbs}</WBS>`);
-    lines.push(`      <Duration>PT${Math.round(t.durationDays * 8)}H0M0S</Duration>`);
+    lines.push(`      <Priority>${t.priority}</Priority>`);
+    lines.push(`      <Start>${fmtIsoDateTime(tStart, 9, 0)}</Start>`);
+    lines.push(`      <Finish>${fmtIsoDateTime(tFinish, t.milestone ? 9 : 18, 0)}</Finish>`);
+    lines.push(`      <Duration>${fmtIsoDurationFromMinutes(durMins)}</Duration>`);
+    lines.push(`      <DurationFormat>${durFmt}</DurationFormat>`);
+    lines.push(`      <Work>${fmtIsoDurationFromMinutes((t.workHours || 0) * 60)}</Work>`);
+    lines.push('      <EffortDriven>0</EffortDriven>');
     lines.push(`      <Milestone>${t.milestone ? 1 : 0}</Milestone>`);
     lines.push(`      <Summary>${t.summary ? 1 : 0}</Summary>`);
-    lines.push(`      <PercentComplete>${t.percentComplete}</PercentComplete>`);
     lines.push(`      <Critical>${t.critical ? 1 : 0}</Critical>`);
+    lines.push(`      <EarlyStart>${fmtIsoDateTime(tStart, 9, 0)}</EarlyStart>`);
+    lines.push(`      <EarlyFinish>${fmtIsoDateTime(tFinish, t.milestone ? 9 : 18, 0)}</EarlyFinish>`);
+    lines.push(`      <LateStart>${fmtIsoDateTime(tLateStart, 9, 0)}</LateStart>`);
+    lines.push(`      <LateFinish>${fmtIsoDateTime(tLateFinish, t.milestone ? 9 : 18, 0)}</LateFinish>`);
+    lines.push(`      <FreeSlack>${slackTenths}</FreeSlack>`);
+    lines.push(`      <TotalSlack>${slackTenths}</TotalSlack>`);
+    lines.push(`      <PercentComplete>${t.percentComplete}</PercentComplete>`);
+    lines.push(`      <ConstraintType>${CONSTRAINT_TO_INT[t.constraintType] ?? 0}</ConstraintType>`);
+    lines.push('      <CalendarUID>-1</CalendarUID>');
+    if (t.constraintDate) {
+      lines.push(`      <ConstraintDate>${t.constraintDate}T09:00:00</ConstraintDate>`);
+    }
+    if (t.deadline) {
+      lines.push(`      <Deadline>${t.deadline}T18:00:00</Deadline>`);
+    }
+    if (t.levelingDelayDays) {
+      lines.push(`      <LevelingDelay>${Math.round(t.levelingDelayDays * minsPerDay * 10)}</LevelingDelay>`);
+      lines.push(`      <LevelingDelayFormat>${durFmt}</LevelingDelayFormat>`);
+    }
+    if (t.notes) {
+      lines.push(`      <Notes>${esc(t.notes)}</Notes>`);
+    }
     for (const d of t.dependencies) {
       lines.push('      <PredecessorLink>');
       lines.push(`        <PredecessorUID>${d.predecessorId}</PredecessorUID>`);
-      lines.push(`        <Type>${linkMap[d.linkType] ?? 1}</Type>`);
-      lines.push(`        <LinkLag>${Math.round(d.lagDays * 4800)}</LinkLag>`);
+      lines.push(`        <Type>${LINK_TO_INT[d.linkType] ?? 1}</Type>`);
+      lines.push('        <CrossProject>0</CrossProject>');
+      lines.push(`        <LinkLag>${Math.round(d.lagDays * minsPerDay * 10)}</LinkLag>`);
+      lines.push(`        <LagFormat>${durFmt}</LagFormat>`);
       lines.push('      </PredecessorLink>');
+    }
+    // Export saved Baselines (slots 0..9)
+    if (scheduled.baselines) {
+      for (const slotKey of Object.keys(scheduled.baselines).sort((a, b) => Number(a) - Number(b))) {
+        const slot = Number(slotKey);
+        const snap = scheduled.baselines[slot]?.tasks?.[t.id];
+        if (!snap) continue;
+        const bStart = addWorkingDaysToDate(scheduled.startDate, snap.startDay, scheduled.holidays, workingWeekdays);
+        const bFinish = addWorkingDaysToDate(scheduled.startDate, snap.finishDay, scheduled.holidays, workingWeekdays);
+        lines.push('      <Baseline>');
+        lines.push(`        <Number>${slot}</Number>`);
+        lines.push(`        <Start>${fmtIsoDateTime(bStart, 9, 0)}</Start>`);
+        lines.push(`        <Finish>${fmtIsoDateTime(bFinish, 18, 0)}</Finish>`);
+        lines.push(`        <Duration>${fmtIsoDurationFromMinutes(snap.durationDays * minsPerDay)}</Duration>`);
+        lines.push(`        <DurationFormat>${durFmt}</DurationFormat>`);
+        lines.push('      </Baseline>');
+      }
     }
     lines.push('    </Task>');
   });
+
   lines.push('  </Tasks>', '  <Resources>');
-  project.resources.forEach((r) => {
+  scheduled.resources.forEach((r, idx) => {
     lines.push('    <Resource>');
     lines.push(`      <UID>${r.id}</UID>`);
+    lines.push(`      <ID>${idx + 1}</ID>`);
     lines.push(`      <Name>${esc(r.name)}</Name>`);
-    lines.push(`      <Initials>${esc(r.initials)}</Initials>`);
     lines.push(`      <Type>${r.type === 'material' ? 0 : r.type === 'cost' ? 2 : 1}</Type>`);
+    lines.push('      <IsNull>0</IsNull>');
+    if (r.initials) lines.push(`      <Initials>${esc(r.initials)}</Initials>`);
+    if (r.group) lines.push(`      <Group>${esc(r.group)}</Group>`);
+    if (r.email) lines.push(`      <EmailAddress>${esc(r.email)}</EmailAddress>`);
     lines.push(`      <MaxUnits>${r.maxUnits.toFixed(2)}</MaxUnits>`);
     lines.push(`      <StandardRate>${r.standardRate.toFixed(2)}</StandardRate>`);
+    lines.push('      <StandardRateFormat>2</StandardRateFormat>');
+    lines.push(`      <OvertimeRate>${r.overtimeRate.toFixed(2)}</OvertimeRate>`);
+    lines.push('      <OvertimeRateFormat>2</OvertimeRateFormat>');
+    lines.push('      <CalendarUID>1</CalendarUID>');
     lines.push('    </Resource>');
   });
+
   lines.push('  </Resources>', '  <Assignments>');
-  project.assignments.forEach((a) => {
+  scheduled.assignments.forEach((a) => {
     lines.push('    <Assignment>');
     lines.push(`      <UID>${a.id}</UID>`);
     lines.push(`      <TaskUID>${a.taskId}</TaskUID>`);
     lines.push(`      <ResourceUID>${a.resourceId}</ResourceUID>`);
     lines.push(`      <Units>${a.units.toFixed(2)}</Units>`);
+    lines.push(`      <WorkContour>${CONTOUR_TO_INT[a.contour] ?? 0}</WorkContour>`);
     lines.push('    </Assignment>');
   });
   lines.push('  </Assignments>', '</Project>');
   return lines.join('\n');
 }
 
-export function exportProjectToCsv(project: ProjectData): string {
-  const quote = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-  const rows = [
-    ['ID', 'WBS', 'Name', 'DurationDays', 'WorkHours', 'PercentComplete', 'Critical', 'SlackDays', 'Predecessors'].join(','),
-    ...project.tasks.map((t) => {
-      const preds = t.dependencies
-        .map((d) => `${d.predecessorId}${d.linkType}${d.lagDays ? `${d.lagDays > 0 ? '+' : ''}${d.lagDays}d` : ''}`)
-        .join('; ');
-      return [
-        t.id,
-        quote(t.wbs),
-        quote(t.name),
-        t.durationDays,
-        t.workHours,
-        t.percentComplete,
-        t.critical ? 'Yes' : 'No',
-        t.totalSlackDays,
-        quote(preds),
-      ].join(',');
-    }),
+export function exportProjectToCsv(project: ProjectData, opts: ExportOptions = {}): string {
+  const hpd = Math.max(1, opts.hoursPerDay ?? 8);
+  const dpw = Math.max(1, opts.daysPerWeek ?? 5);
+  const unit = opts.durationUnit ?? 'days';
+  const workingWeekdays = opts.workingWeekdays?.length ? opts.workingWeekdays : [1, 2, 3, 4, 5];
+  const minsPerDay = hpd * 60;
+
+  const escCsv = (v: string | number) => {
+    const s = String(v);
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+
+  const resNameById = new Map(project.resources.map((r) => [r.id, r.name]));
+  const fmtDate = (dayOffset: number) =>
+    fmtIsoDateTime(addWorkingDaysToDate(project.startDate, dayOffset, project.holidays, workingWeekdays), 9, 0).slice(0, 10);
+
+  interface CsvCol {
+    header: string;
+    get: (t: TaskItem) => string;
+    isBool?: boolean;
+  }
+
+  const columns: CsvCol[] = [
+    { header: 'ID', get: (t) => String(t.id) },
+    { header: 'WBS', get: (t) => t.wbs },
+    { header: 'Task Name', get: (t) => t.name },
+    { header: 'Outline Level', get: (t) => String(t.outlineLevel) },
+    { header: 'Duration', get: (t) => fmtHumanDuration((t.milestone ? 0 : t.durationDays) * minsPerDay, unit, hpd, dpw) },
+    { header: 'Duration Days', get: (t) => String(t.milestone ? 0 : t.durationDays) },
+    { header: '% Complete', get: (t) => String(t.percentComplete) },
+    {
+      header: 'Predecessors',
+      get: (t) =>
+        t.dependencies
+          .map((d) => `${d.predecessorId}${d.linkType}${d.lagDays ? `${d.lagDays > 0 ? '+' : ''}${d.lagDays}d` : ''}`)
+          .join('; '),
+    },
+    { header: 'Start', get: (t) => fmtDate(t.earlyStartDay) },
+    { header: 'Finish', get: (t) => fmtDate(t.earlyFinishDay) },
+    { header: 'Late Start', get: (t) => fmtDate(t.lateStartDay) },
+    { header: 'Late Finish', get: (t) => fmtDate(t.lateFinishDay) },
+    { header: 'Total Slack', get: (t) => fmtHumanDuration(t.totalSlackDays * minsPerDay, unit, hpd, dpw) },
+    { header: 'Priority', get: (t) => String(t.priority) },
+    {
+      header: 'Resources',
+      get: (t) =>
+        project.assignments
+          .filter((a) => a.taskId === t.id)
+          .map((a) => {
+            const name = resNameById.get(a.resourceId);
+            if (!name) return '';
+            const pct = Math.round(a.units * 100);
+            return pct !== 100 ? `${name} (${pct}%)` : name;
+          })
+          .filter(Boolean)
+          .join(', '),
+    },
+    { header: 'Work Hours', get: (t) => (t.workHours ? String(Math.round(t.workHours * 100) / 100) : '') },
+    { header: 'Constraint', get: (t) => t.constraintType },
+    { header: 'Constraint Date', get: (t) => t.constraintDate ?? '' },
+    { header: 'Deadline', get: (t) => t.deadline ?? '' },
+    { header: 'Schedule Mode', get: (t) => t.scheduleMode.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) },
+    { header: 'Milestone', get: (t) => (t.milestone ? 'Yes' : ''), isBool: true },
+    { header: 'Summary', get: (t) => (t.summary ? 'Yes' : ''), isBool: true },
+    { header: 'Critical', get: (t) => (t.critical ? 'Yes' : ''), isBool: true },
+    {
+      header: 'Leveling Delay',
+      get: (t) => (t.levelingDelayDays ? fmtHumanDuration(t.levelingDelayDays * minsPerDay, unit, hpd, dpw) : ''),
+    },
+    {
+      header: 'Baseline Start',
+      get: (t) => (t.baselineStartDay !== undefined ? fmtDate(t.baselineStartDay) : ''),
+    },
+    {
+      header: 'Baseline Finish',
+      get: (t) => (t.baselineFinishDay !== undefined ? fmtDate(t.baselineFinishDay) : ''),
+    },
+    { header: 'Notes', get: (t) => t.notes.trim() },
   ];
-  return rows.join('\n');
+
+  // Keep every exposable column that has at least one populated value
+  const activeCols = columns.filter((col) => project.tasks.some((t) => col.get(t).trim() !== ''));
+
+  const headerRow = activeCols.map((c) => escCsv(c.header)).join(',');
+  const dataRows = project.tasks.map((t) =>
+    activeCols
+      .map((c) => {
+        const val = c.get(t);
+        return escCsv(c.isBool && val === '' ? 'No' : val);
+      })
+      .join(',')
+  );
+
+  return [headerRow, ...dataRows].join('\n');
 }
 
 export function importMspXmlToProject(xmlText: string): ProjectData | null {
   const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
   if (doc.querySelector('parsererror')) return null;
 
-  const getText = (parent: Element, tag: string) => {
-    const el = parent.getElementsByTagName(tag)[0];
-    return el?.textContent?.trim() ?? '';
+  // Namespace-agnostic child lookup (handles both default MSPDI namespace and unnamespaced XML)
+  const getDirectChild = (parent: Element, localName: string): Element | null => {
+    for (const child of Array.from(parent.children)) {
+      const name = child.localName || child.tagName.split(':').pop() || '';
+      if (name === localName) return child;
+    }
+    return null;
   };
+  const getDirectChildren = (parent: Element, localName: string): Element[] =>
+    Array.from(parent.children).filter((c) => (c.localName || c.tagName.split(':').pop() || '') === localName);
+  const getText = (parent: Element, localName: string) =>
+    getDirectChild(parent, localName)?.textContent?.trim() ?? '';
 
-  const linkMap: Record<number, 'FS' | 'SS' | 'FF' | 'SF'> = { 0: 'FF', 1: 'FS', 2: 'SF', 3: 'SS' };
-  const title = getText(doc.documentElement, 'Title') || 'Imported Project';
-  const startRaw = getText(doc.documentElement, 'StartDate').slice(0, 10) || '2026-01-05';
+  const root = doc.documentElement;
+  const minsPerDay = Math.max(60, Number(getText(root, 'MinutesPerDay') || '480'));
+  const hoursPerDay = minsPerDay / 60;
+  const title = getText(root, 'Title') || getText(root, 'Name').replace(/\.xml$/i, '') || 'Imported Project';
+  const startRaw = getText(root, 'StartDate').slice(0, 10) || '2026-01-05';
+  const holidays: string[] = [];
 
-  const tasks: TaskItem[] = [];
-  for (const el of Array.from(doc.getElementsByTagName('Task'))) {
-    const uid = Number(getText(el, 'UID'));
-    if (!uid) continue;
-    const durMatch = getText(el, 'Duration').match(/PT(\d+)H/);
-    const durationDays = durMatch ? Number(durMatch[1]) / 8 : 1;
-    const deps = Array.from(el.getElementsByTagName('PredecessorLink'))
-      .map((pl) => ({
-        predecessorId: Number(getText(pl, 'PredecessorUID')),
-        linkType: linkMap[Number(getText(pl, 'Type') || '1')] ?? 'FS',
-        lagDays: Number(getText(pl, 'LinkLag') || '0') / 4800,
-      }))
-      .filter((d) => d.predecessorId > 0);
-    tasks.push({
-      id: uid,
-      name: getText(el, 'Name') || `Task ${uid}`,
-      durationDays,
-      percentComplete: Number(getText(el, 'PercentComplete') || '0'),
-      outlineLevel: Math.max(0, Number(getText(el, 'OutlineLevel') || '1') - 1),
-      milestone: getText(el, 'Milestone') === '1',
-      summary: getText(el, 'Summary') === '1',
-      scheduleMode: 'fixed_duration',
-      constraintType: 'ASAP',
-      priority: Number(getText(el, 'Priority') || '500'),
-      notes: getText(el, 'Notes'),
-      dependencies: deps,
-      levelingDelayDays: 0,
-      wbs: '',
-      earlyStartDay: 0,
-      earlyFinishDay: 0,
-      lateStartDay: 0,
-      lateFinishDay: 0,
-      totalSlackDays: 0,
-      critical: false,
-      missedDeadline: false,
-      workHours: 0,
-    });
+  // Parse Calendars (exceptions / holidays)
+  const calsEl = getDirectChild(root, 'Calendars');
+  if (calsEl) {
+    for (const cEl of getDirectChildren(calsEl, 'Calendar')) {
+      const wdaysEl = getDirectChild(cEl, 'WeekDays');
+      if (!wdaysEl) continue;
+      for (const wd of getDirectChildren(wdaysEl, 'WeekDay')) {
+        if (getText(wd, 'DayType') === '0' && getText(wd, 'DayWorking') === '0') {
+          const tp = getDirectChild(wd, 'TimePeriod');
+          const dStr = tp ? getText(tp, 'FromDate').slice(0, 10) : '';
+          if (dStr && !holidays.includes(dStr)) holidays.push(dStr);
+        }
+      }
+    }
   }
 
-  const resources = Array.from(doc.getElementsByTagName('Resource'))
-    .map((el) => {
+  const tasks: TaskItem[] = [];
+  const tasksEl = getDirectChild(root, 'Tasks');
+  if (tasksEl) {
+    for (const el of getDirectChildren(tasksEl, 'Task')) {
       const uid = Number(getText(el, 'UID'));
-      if (!uid) return null;
-      const tInt = Number(getText(el, 'Type') || '1');
-      return {
+      if (!uid) continue; // skip synthetic UID 0 summary task
+      const durMins = parseIsoDurationMinutes(getText(el, 'Duration') || 'PT8H0M0S');
+      const durationDays = Math.round((durMins / minsPerDay) * 100) / 100;
+      const deps = getDirectChildren(el, 'PredecessorLink')
+        .map((pl) => ({
+          predecessorId: Number(getText(pl, 'PredecessorUID')),
+          linkType: INT_TO_LINK[Number(getText(pl, 'Type') || '1')] ?? 'FS',
+          lagDays: Math.round((Number(getText(pl, 'LinkLag') || '0') / (minsPerDay * 10)) * 100) / 100,
+        }))
+        .filter((d) => d.predecessorId > 0);
+      const lvlDelayTenths = Number(getText(el, 'LevelingDelay') || '0');
+      const workMins = parseIsoDurationMinutes(getText(el, 'Work') || '');
+      tasks.push({
         id: uid,
-        name: getText(el, 'Name') || `Resource ${uid}`,
-        initials: getText(el, 'Initials'),
-        type: (tInt === 0 ? 'material' : tInt === 2 ? 'cost' : 'work') as 'work' | 'material' | 'cost',
-        maxUnits: Number(getText(el, 'MaxUnits') || '1'),
-        standardRate: Number(getText(el, 'StandardRate') || '0'),
-        overtimeRate: Number(getText(el, 'OvertimeRate') || '0'),
-        group: getText(el, 'Group'),
-        email: getText(el, 'EmailAddress'),
-      };
-    })
-    .filter((r): r is NonNullable<typeof r> => r !== null);
+        name: getText(el, 'Name') || `Task ${uid}`,
+        durationDays,
+        percentComplete: Number(getText(el, 'PercentComplete') || '0'),
+        outlineLevel: Math.max(0, Number(getText(el, 'OutlineLevel') || '1') - 1),
+        milestone: getText(el, 'Milestone') === '1',
+        summary: getText(el, 'Summary') === '1',
+        scheduleMode: INT_TO_MODE[Number(getText(el, 'Type') || '1')] ?? 'fixed_duration',
+        constraintType: INT_TO_CONSTRAINT[Number(getText(el, 'ConstraintType') || '0')] ?? 'ASAP',
+        constraintDate: getText(el, 'ConstraintDate').slice(0, 10) || undefined,
+        deadline: getText(el, 'Deadline').slice(0, 10) || undefined,
+        priority: Number(getText(el, 'Priority') || '500'),
+        notes: getText(el, 'Notes'),
+        dependencies: deps,
+        levelingDelayDays: lvlDelayTenths ? Math.round((lvlDelayTenths / (minsPerDay * 10)) * 100) / 100 : 0,
+        wbs: getText(el, 'WBS'),
+        earlyStartDay: 0,
+        earlyFinishDay: 0,
+        lateStartDay: 0,
+        lateFinishDay: 0,
+        totalSlackDays: 0,
+        critical: false,
+        missedDeadline: false,
+        workHours: workMins ? Math.round((workMins / 60) * 100) / 100 : 0,
+      });
+    }
+  }
 
-  const assignments = Array.from(doc.getElementsByTagName('Assignment'))
-    .map((el, i) => ({
-      id: Number(getText(el, 'UID')) || i + 1,
-      taskId: Number(getText(el, 'TaskUID')),
-      resourceId: Number(getText(el, 'ResourceUID')),
-      units: Number(getText(el, 'Units') || '1'),
-      contour: 'flat' as const,
-    }))
-    .filter((a) => a.taskId > 0 && a.resourceId > 0);
+  const resEl = getDirectChild(root, 'Resources');
+  const resources = resEl
+    ? getDirectChildren(resEl, 'Resource')
+        .map((el) => {
+          const uid = Number(getText(el, 'UID'));
+          if (!uid) return null;
+          const tInt = Number(getText(el, 'Type') || '1');
+          return {
+            id: uid,
+            name: getText(el, 'Name') || `Resource ${uid}`,
+            initials: getText(el, 'Initials'),
+            type: (tInt === 0 ? 'material' : tInt === 2 ? 'cost' : 'work') as 'work' | 'material' | 'cost',
+            maxUnits: Number(getText(el, 'MaxUnits') || '1'),
+            standardRate: Number(getText(el, 'StandardRate') || '0'),
+            overtimeRate: Number(getText(el, 'OvertimeRate') || '0'),
+            group: getText(el, 'Group'),
+            email: getText(el, 'EmailAddress'),
+          };
+        })
+        .filter((r): r is NonNullable<typeof r> => r !== null)
+    : [];
 
-  return scheduleProject({
-    title,
-    author: getText(doc.documentElement, 'Author'),
-    company: getText(doc.documentElement, 'Company'),
-    startDate: startRaw,
-    statusDateDay: 0,
-    holidays: [],
-    tasks,
-    resources,
-    assignments,
-    nextTaskId: Math.max(0, ...tasks.map((t) => t.id)) + 1,
-    nextResourceId: Math.max(0, ...resources.map((r) => r.id)) + 1,
-    nextAssignmentId: Math.max(0, ...assignments.map((a) => a.id)) + 1,
-  }).project;
+  const asnEl = getDirectChild(root, 'Assignments');
+  const assignments = asnEl
+    ? getDirectChildren(asnEl, 'Assignment')
+        .map((el, i) => ({
+          id: Number(getText(el, 'UID')) || i + 1,
+          taskId: Number(getText(el, 'TaskUID')),
+          resourceId: Number(getText(el, 'ResourceUID')),
+          units: Number(getText(el, 'Units') || '1'),
+          contour: INT_TO_CONTOUR[Number(getText(el, 'WorkContour') || '0')] ?? 'flat',
+        }))
+        .filter((a) => a.taskId > 0 && a.resourceId > 0)
+    : [];
+
+  return scheduleProject(
+    {
+      title,
+      author: getText(root, 'Author'),
+      company: getText(root, 'Company'),
+      startDate: startRaw,
+      statusDateDay: 0,
+      holidays,
+      tasks,
+      resources,
+      assignments,
+      nextTaskId: Math.max(0, ...tasks.map((t) => t.id)) + 1,
+      nextResourceId: Math.max(0, ...resources.map((r) => r.id)) + 1,
+      nextAssignmentId: Math.max(0, ...assignments.map((a) => a.id)) + 1,
+    },
+    hoursPerDay
+  ).project;
 }
