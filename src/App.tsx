@@ -13,7 +13,12 @@ import { HelpPanel, type HelpSectionId } from './components/ganttcraft/HelpPanel
 import { OptionsModal } from './components/ganttcraft/OptionsModal';
 import { OtherViews } from './components/ganttcraft/OtherViews';
 import { SaveBaselineModal } from './components/ganttcraft/SaveBaselineModal';
-import { BASELINED_LINUX_RELEASE, downloadLinuxProjectZip } from './ganttcraft/linuxBundle';
+import {
+  BASELINED_LINUX_RELEASE,
+  PRE_RELEASE_LINUX_BUILD,
+  downloadLinuxPreReleaseZip,
+  downloadLinuxProjectZip,
+} from './ganttcraft/linuxBundle';
 import { importMppToProject } from './ganttcraft/mppImport';
 import {
   createSampleProjectData,
@@ -697,6 +702,11 @@ export default function App() {
     notify(`Downloaded baselined ${BASELINED_LINUX_RELEASE.label} (${BASELINED_LINUX_RELEASE.zipFilename})`);
   };
 
+  const handleExportLinuxPreReleaseZip = async () => {
+    await downloadLinuxPreReleaseZip();
+    notify(`Downloaded ${PRE_RELEASE_LINUX_BUILD.label} (${PRE_RELEASE_LINUX_BUILD.zipFilename})`);
+  };
+
   const handleCommand = (cmd: string) => {
     const sel = project.tasks.find((t) => t.id === selectedTaskId);
     switch (cmd) {
@@ -1149,6 +1159,7 @@ export default function App() {
           onExportXml={handleExportXml}
           onExportCsv={handleExportCsv}
           onExportLinuxZip={handleExportLinuxZip}
+          onExportLinuxPreReleaseZip={handleExportLinuxPreReleaseZip}
           onOpenOptions={() => setOptionsOpen(true)}
           onNotify={notify}
         />

@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Check, Clock, Copy, Download, FileJson, HardDrive, Save, Upload } from 'lucide-react';
-import { BASELINED_LINUX_RELEASE, getLinuxSourceFiles } from '../../ganttcraft/linuxBundle';
+import {
+  BASELINED_LINUX_RELEASE,
+  PRE_RELEASE_LINUX_BUILD,
+  getLinuxPreReleaseFiles,
+  getLinuxSourceFiles,
+} from '../../ganttcraft/linuxBundle';
 import { fmtShortDate, type OverallocationSlot } from '../../ganttcraft/scheduler';
 import { formatBaselineTimestamp, type ProjectData, type ThemeTokens } from '../../ganttcraft/types';
 import { renderHighlightedLine } from '../../utils/highlight';
@@ -24,6 +29,7 @@ interface BackstageViewProps {
   onExportXml: (customTitle?: string) => void;
   onExportCsv: (customTitle?: string) => void;
   onExportLinuxZip: () => void;
+  onExportLinuxPreReleaseZip: () => void;
   onOpenOptions: () => void;
   onNotify: (msg: string) => void;
 }
@@ -67,12 +73,14 @@ export function BackstageView({
   onExportXml,
   onExportCsv,
   onExportLinuxZip,
+  onExportLinuxPreReleaseZip,
   onOpenOptions,
   onNotify,
 }: BackstageViewProps) {
   const [section, setSection] = useState(initialSection || 'info');
   const [saveName, setSaveName] = useState(project.title);
   const linuxFiles = useMemo(() => getLinuxSourceFiles(), []);
+  const preReleaseFiles = useMemo(() => getLinuxPreReleaseFiles(), []);
   const [selectedFile, setSelectedFile] = useState<string>(
     linuxFiles.find((f) => f.path.endsWith('scheduler.py'))?.path ?? linuxFiles[0]?.path ?? ''
   );
@@ -189,7 +197,16 @@ export function BackstageView({
                 style={{ background: tokens.accent }}
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                Download Baselined Linux Release — {BASELINED_LINUX_RELEASE.label} (.zip)
+                Download Baselined Linux amd64 — {BASELINED_LINUX_RELEASE.label} (.zip)
+              </button>
+              <button
+                type="button"
+                onClick={onExportLinuxPreReleaseZip}
+                className="px-4 py-2 text-xs font-semibold rounded border inline-flex items-center gap-2 cursor-pointer"
+                style={{ borderColor: tokens.accent, color: tokens.accent }}
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Download Pre-Release — {PRE_RELEASE_LINUX_BUILD.label} amd64 (.zip)
               </button>
               <button
                 type="button"
@@ -388,10 +405,16 @@ export function BackstageView({
             <div className="space-y-3">
               {[
                 {
-                  title: `Linux Desktop App — ${BASELINED_LINUX_RELEASE.label} (Latest Baselined)`,
-                  desc: `Packaged baselined release (${linuxFiles.length} source files, no nested zip): PyQt6 app, packaging/build_appimage.sh, .desktop, AppStream XML, tests, README.md, and README.txt.`,
+                  title: `Linux Desktop App (amd64) — ${BASELINED_LINUX_RELEASE.label} (Latest Baselined)`,
+                  desc: `Packaged baselined release (${linuxFiles.length} source files, no nested zip): ${BASELINED_LINUX_RELEASE.zipFilename}`,
                   cta: 'Download .zip',
                   action: onExportLinuxZip,
+                },
+                {
+                  title: `Linux Desktop App (amd64) — ${PRE_RELEASE_LINUX_BUILD.label}`,
+                  desc: `Unbaselined test build (${preReleaseFiles.length} files, incl. splash screen, blank startup & samples/sample_schedule.xml): ${PRE_RELEASE_LINUX_BUILD.zipFilename}`,
+                  cta: 'Download Pre-Release',
+                  action: onExportLinuxPreReleaseZip,
                 },
                 {
                   title: 'MS Project XML (MSPDI)',

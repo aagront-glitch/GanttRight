@@ -38,14 +38,16 @@ GanttRight is a clean-room project management and CPM scheduling application del
 
 ## Downloads (Latest Baselined Release: GanttRight 1.1)
 
-You can download **GanttRight 1.1 (`GanttRight-1.1.0-linux.zip`)** in either of two ways:
+You can download **GanttRight 1.1 (`GanttRight-1.1.0-linux-amd64.zip`)** in either of two ways:
 
-- **Direct GitHub Download:** [`linux_app/GanttRight-1.1/GanttRight-1.1.0-linux.zip`](linux_app/GanttRight-1.1/GanttRight-1.1.0-linux.zip)
-- **From the Web Workbench (`Export Linux App`):** Generates and downloads `GanttRight-1.1.0-linux.zip` strictly from the **latest baselined release** (`linux_app/GanttRight-1.1/`), never from unbaselined in-progress folders.
+- **Direct GitHub Download:** [`linux_app/GanttRight-1.1/GanttRight-1.1.0-linux-amd64.zip`](linux_app/GanttRight-1.1/GanttRight-1.1.0-linux-amd64.zip)
+- **From the Web Workbench (`Export Linux App`):** Generates and downloads `GanttRight-1.1.0-linux-amd64.zip` strictly from the **latest baselined release** (`linux_app/GanttRight-1.1/`).
 
-Previous baseline archive: [`linux_app/GanttRight-1.0/GanttRight-1.0.0-linux.zip`](linux_app/GanttRight-1.0/GanttRight-1.0.0-linux.zip).
+Unbaselined pre-release test build: [`linux_app/GanttRight-1.2.1/GanttRight-1.2.1-linux-amd64-pre-release.zip`](linux_app/GanttRight-1.2.1/GanttRight-1.2.1-linux-amd64-pre-release.zip) (also downloadable from **File → Info / Export** in the web workbench).
 
-Every release zip excludes `.zip` files so neither GitHub nor in-app downloads ever contain a nested zip inside itself.
+Previous baseline archive: [`linux_app/GanttRight-1.0/GanttRight-1.0.0-linux-amd64.zip`](linux_app/GanttRight-1.0/GanttRight-1.0.0-linux-amd64.zip).
+
+All Linux release archives target **`amd64` (`x86_64`)** and exclude `.zip` files so neither GitHub nor in-app downloads ever contain a nested zip inside itself.
 
 ---
 
@@ -72,6 +74,9 @@ GanttRight/
 │   └── ganttcraft/                     # CPM scheduler, mppImport.ts, MSPDI XML/CSV export,
 │                                       #   linuxBundle.ts (pinned to GanttRight-1.1)
 ├── linux_app/                          # Linux desktop releases (organized by version)
+│   ├── GanttRight-1.2.1/               # In-progress pre-release (v1.2.1 — not yet baselined)
+│   │   ├── samples/                    # sample_schedule.xml (optional sample to open)
+│   │   └── GanttRight-1.2.1-linux-amd64-pre-release.zip  # Pre-release test archive
 │   ├── GanttRight-1.1/                 # LATEST BASELINED RELEASE (v1.1.0, Python + PyQt6)
 │   │   ├── ganttcraft/                 # core/, io/ (incl. mpp.py, mpp14.py), ui/ (incl. help_dialog.py)
 │   │   ├── packaging/                  # AppImage builder, .desktop, AppStream XML, release notes
@@ -79,7 +84,7 @@ GanttRight/
 │   │   ├── run.sh                      # One-command virtualenv setup & launcher
 │   │   ├── README.md                   # Linux v1.1.0 documentation
 │   │   ├── README.txt                  # Plain-text copy of v1.1.0 README.md
-│   │   └── GanttRight-1.1.0-linux.zip  # Ready-to-download v1.1.0 archive (no nested zip)
+│   │   └── GanttRight-1.1.0-linux-amd64.zip  # Ready-to-download v1.1.0 archive (no nested zip)
 │   └── GanttRight-1.0/                 # Previous baselined release (v1.0.0 — archived)
 │       ├── ganttcraft/
 │       ├── packaging/
@@ -87,7 +92,7 @@ GanttRight/
 │       ├── run.sh
 │       ├── README.md
 │       ├── README.txt
-│       └── GanttRight-1.0.0-linux.zip  # Ready-to-download v1.0.0 archive (no nested zip)
+│       └── GanttRight-1.0.0-linux-amd64.zip  # Ready-to-download v1.0.0 archive (no nested zip)
 ├── package.json                        # Web app scripts & dependencies
 └── vite.config.ts                      # Vite build configuration
 ```
