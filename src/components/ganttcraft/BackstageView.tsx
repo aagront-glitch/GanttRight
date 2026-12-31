@@ -208,7 +208,7 @@ export function BackstageView({
                 style={{ borderColor: tokens.accent, color: tokens.accent }}
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                Download Pre-Release — {PRE_RELEASE_LINUX_BUILD.label} amd64 (.zip)
+                Download {PRE_RELEASE_LINUX_BUILD.label} amd64 (.zip)
               </button>
               <button
                 type="button"
@@ -422,8 +422,8 @@ export function BackstageView({
                 },
                 {
                   title: `Linux Desktop App (amd64) — ${PRE_RELEASE_LINUX_BUILD.label}`,
-                  desc: `Unbaselined test build (${preReleaseFiles.length} files, incl. splash screen, blank startup & samples/sample_schedule.xml): ${PRE_RELEASE_LINUX_BUILD.zipFilename}`,
-                  cta: 'Download Pre-Release',
+                  desc: `Archived previous baseline (${preReleaseFiles.length} source files, no nested zip): ${PRE_RELEASE_LINUX_BUILD.zipFilename}`,
+                  cta: 'Download v1.1.0',
                   action: onExportLinuxPreReleaseZip,
                 },
                 {
@@ -478,7 +478,7 @@ export function BackstageView({
               <div>
                 <h1 className="text-xl font-bold">Linux PyQt6 Source Tree ({BASELINED_LINUX_RELEASE.label} — Baselined)</h1>
                 <p className="text-xs mt-0.5" style={{ color: tokens.muted }}>
-                  Latest baselined release (`20/20` Python tests passing). Packaged cleanly without any nested `.zip` archive.
+                  Latest baselined production release (`38/38` Python tests passing). Packaged cleanly without any nested `.zip` archive.
                 </p>
               </div>
               <button

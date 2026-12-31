@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Project xmlns="http://schemas.microsoft.com/project">
+  <Title>Fixture Release Schedule</Title>
+  <Author>QA Fixture</Author>
+  <StartDate>2026-01-05T09:00:00</StartDate>
+  <MinutesPerDay>480</MinutesPerDay>
+  <Tasks>
+    <Task>
+      <UID>0</UID>
+      <ID>0</ID>
+      <Name>Project Summary</Name>
+      <OutlineLevel>0</OutlineLevel>
+      <Summary>1</Summary>
+    </Task>
+    <Task>
+      <UID>1</UID>
+      <ID>1</ID>
+      <Name>Phase One</Name>
+      <OutlineLevel>1</OutlineLevel>
+      <Duration>PT32H0M0S</Duration>
+      <Summary>1</Summary>
+    </Task>
+    <Task>
+      <UID>2</UID>
+      <ID>2</ID>
+      <Name>Design API</Name>
+      <OutlineLevel>2</OutlineLevel>
+      <Duration>PT16H0M0S</Duration>
+      <PercentComplete>100</PercentComplete>
+      <Priority>800</Priority>
+    </Task>
+    <Task>
+      <UID>3</UID>
+      <ID>3</ID>
+      <Name>Implement Service</Name>
+      <OutlineLevel>2</OutlineLevel>
+      <Duration>PT24H0M0S</Duration>
+      <Priority>700</Priority>
+      <PredecessorLink>
+        <PredecessorUID>2</PredecessorUID>
+        <Type>1</Type>
+        <LinkLag>4800</LinkLag>
+      </PredecessorLink>
+    </Task>
+    <Task>
+      <UID>4</UID>
+      <ID>4</ID>
+      <Name>Beta Signoff</Name>
+      <OutlineLevel>2</OutlineLevel>
+      <Duration>PT0H0M0S</Duration>
+      <Milestone>1</Milestone>
+      <PredecessorLink>
+        <PredecessorUID>3</PredecessorUID>
+        <Type>1</Type>
+        <LinkLag>0</LinkLag>
+      </PredecessorLink>
+    </Task>
+  </Tasks>
+  <Resources>
+    <Resource>
+      <UID>1</UID>
+      <Name>Alex Rivera</Name>
+      <Initials>AR</Initials>
+      <Type>1</Type>
+      <MaxUnits>1.00</MaxUnits>
+      <StandardRate>110.00</StandardRate>
+    </Resource>
+  </Resources>
+  <Assignments>
+    <Assignment>
+      <UID>1</UID>
+      <TaskUID>2</TaskUID>
+      <ResourceUID>1</ResourceUID>
+      <Units>1.00</Units>
+    </Assignment>
+    <Assignment>
+      <UID>2</UID>
+      <TaskUID>3</TaskUID>
+      <ResourceUID>1</ResourceUID>
+      <Units>1.00</Units>
+    </Assignment>
+  </Assignments>
+</Project>

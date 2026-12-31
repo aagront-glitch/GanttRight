@@ -372,19 +372,19 @@ export const TOTAL_DESKTOP_TEST_CASES = DESKTOP_TEST_CATEGORIES.reduce(
   0,
 );
 
-export function buildDesktopTestPlanMarkdown(title = 'GanttRight Desktop Test Plan (v1.2.1 & v1.1)'): string {
+export function buildDesktopTestPlanMarkdown(title = 'GanttRight Desktop Test Plan (v1.2.3 & v1.1)'): string {
   const lines: string[] = [
     `# ${title}`,
     '',
     `- **Generated:** ${new Date().toISOString().slice(0, 10)}`,
-    `- **Target Archives:** \`GanttRight-1.2.1-linux-amd64-pre-release.zip\` (pre-release) & \`GanttRight-1.1.0-linux-amd64.zip\` (latest baseline)`,
+    `- **Target Archives:** \`GanttRight-1.2.3-linux-amd64.zip\` (latest baseline) & \`GanttRight-1.1.0-linux-amd64.zip\` (previous baseline)`,
     `- **Total Manual Test Cases:** ${TOTAL_DESKTOP_TEST_CASES}`,
-    `- **Automated Suite Baseline:** \`python3 -m unittest discover -s tests -v\` (22/22 on 1.2.1, 21/21 on 1.1)`,
+    `- **Automated Suite Baseline:** \`python3 -m unittest discover -s tests -v\` (38/38 on 1.2.3, 21/21 on 1.1)`,
     '',
     '## Quick Setup',
     '```bash',
-    'unzip GanttRight-1.2.1-linux-amd64-pre-release.zip',
-    'cd GanttRight-1.2.1-linux-amd64-pre-release',
+    'unzip GanttRight-1.2.3-linux-amd64.zip',
+    'cd GanttRight-1.2.3-linux-amd64',
     'chmod +x run.sh packaging/build_appimage.sh',
     'python3 -m unittest discover -s tests -v',
     './run.sh',
@@ -428,7 +428,7 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function buildDesktopTestPlanHtml(title = 'GanttRight Desktop Test Plan (v1.2.1 & v1.1)'): string {
+export function buildDesktopTestPlanHtml(title = 'GanttRight Desktop Test Plan (v1.2.3 & v1.1)'): string {
   const sectionsHtml = DESKTOP_TEST_CATEGORIES.map((cat) => {
     const rows = cat.cases
       .map(
@@ -470,18 +470,18 @@ export function buildDesktopTestPlanHtml(title = 'GanttRight Desktop Test Plan (
   <h1 style="color:#1D6F42;margin-bottom:4px;">${escapeHtml(title)}</h1>
   <p style="color:#4b5563;font-size:10pt;margin-top:0;">
     Generated ${new Date().toISOString().slice(0, 10)} &middot;
-    Target archives: <code>GanttRight-1.2.1-linux-amd64-pre-release.zip</code> (pre-release) &amp;
-    <code>GanttRight-1.1.0-linux-amd64.zip</code> (latest baseline) &middot;
+    Target archives: <code>GanttRight-1.2.3-linux-amd64.zip</code> (latest baseline) &amp;
+    <code>GanttRight-1.1.0-linux-amd64.zip</code> (previous baseline) &middot;
     ${TOTAL_DESKTOP_TEST_CASES} manual test cases
   </p>
   <p style="font-size:10pt;">
     <strong>Quick Setup:</strong>
-    <code>unzip GanttRight-1.2.1-linux-amd64-pre-release.zip &amp;&amp; cd GanttRight-1.2.1-linux-amd64-pre-release &amp;&amp; chmod +x run.sh packaging/build_appimage.sh &amp;&amp; python3 -m unittest discover -s tests -v &amp;&amp; ./run.sh</code>
+    <code>unzip GanttRight-1.2.3-linux-amd64.zip &amp;&amp; cd GanttRight-1.2.3-linux-amd64 &amp;&amp; chmod +x run.sh packaging/build_appimage.sh &amp;&amp; python3 -m unittest discover -s tests -v &amp;&amp; ./run.sh</code>
   </p>
   ${sectionsHtml}
   <h2 style="color:#1D6F42;margin-top:24px;">Sign-Off</h2>
   <ul style="font-size:10pt;">
-    <li>&#9744; All automated tests passed (22/22 on 1.2.1, 21/21 on 1.1)</li>
+    <li>&#9744; All automated tests passed (38/38 on 1.2.3, 21/21 on 1.1)</li>
     <li>&#9744; Zero crashes during Task Information tab switching (T-17, T-18)</li>
     <li>&#9744; All import/export, leveling undo, and customization checks passed</li>
     <li>&#9744; Ready to baseline? &nbsp;&#9744; Yes &nbsp;&#9744; No (log bugs at https://github.com/aagront-glitch/GanttRight/discussions/3)</li>

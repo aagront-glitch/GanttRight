@@ -705,7 +705,7 @@ export function HelpPanel({
               <div className="min-w-0">
                 <h2 className="text-sm font-bold leading-tight">GanttRight Interactive Help Center</h2>
                 <p className="text-[11px]" style={{ color: tokens.muted }}>
-                  v1.2.1 (in progress · latest baseline v1.1.0) · Press F1 anytime
+                  v1.2.3 (baselined production release) · Press F1 anytime
                 </p>
               </div>
               <div className="flex-1" />
@@ -1033,25 +1033,16 @@ export function HelpPanel({
                     <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: tokens.accent }}>
                       About This Release
                     </div>
-                    <h3 className="text-lg font-bold">GanttRight 1.2.1 (In Progress — Not Yet Baselined)</h3>
+                    <h3 className="text-lg font-bold">GanttRight 1.2.3 (Production Release — Baselined)</h3>
                     <p className="text-xs" style={{ color: tokens.muted }}>
-                      Compared against the previous baselined release: GanttRight 1.1 (v1.1.0)
+                      Previous baselined release: GanttRight 1.1 (v1.1.0)
                     </p>
                   </div>
 
                   <p className="text-sm leading-relaxed">
-                    GanttRight 1.2.1 focuses on making application help, visual customization discovery, and daily
-                    workspace navigation clearer and faster—building directly on the scheduling and Task Information
-                    improvements introduced in GanttRight 1.1.
-                  </p>
-
-                  <p className="text-sm leading-relaxed">
-                    The Help ribbon tab has been streamlined down to three equal-sized large controls—Help Center,
-                    Undo History, and About—removing the extra Customizations and Shortcuts buttons from the ribbon
-                    while keeping every topic inside the Help Center. Across Getting Started, Customizations,
-                    Scheduling &amp; Undo, and File Formats, each menu now presents a clean list of topics that opens
-                    a dedicated Narrative Help submenu with full explanations, a link directly to the matching menu
-                    when applicable, and a Back button to return to the Help Center main menu.
+                    GanttRight 1.2.3 is the baselined production release combining time-phased resource and task usage
+                    planning, direct Gantt bar editing, crash-safe recovery, customizable table layouts, and refined
+                    Fluent Ribbon typography and sizing.
                   </p>
 
                   <div
@@ -1059,50 +1050,44 @@ export function HelpPanel({
                     style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
                   >
                     <div className="text-xs font-bold uppercase tracking-wide" style={{ color: tokens.muted }}>
-                      What Is New in 1.2.1 Over 1.1
+                      What Is New in 1.2.3 Over 1.1
                     </div>
                     <ul className="space-y-1.5 text-xs leading-relaxed list-disc pl-5">
                       <li>
-                        <strong>Streamlined Help Ribbon Tab:</strong> displays only three matching large buttons—Help
-                        Center, Undo History, and About (also normalized for previously saved ribbon layouts).
+                        <strong>Time-Phased Resource Usage &amp; Task Usage Grids:</strong> dedicated views with
+                        expandable parent/assignment hierarchies, synchronized Day / Week / Month timelines,
+                        calendar-aware integer-minute allocation math honoring contours and holidays, Hours / Units %
+                        toggle, Overallocated Only filter, color legend, overallocation highlighting, and CSV export.
                       </li>
                       <li>
-                        <strong>Narrative Help Submenus:</strong> Getting Started, Customizations, Scheduling &amp;
-                        Undo, and File Formats now show clean topic lists that open dedicated narrative screens with
-                        direct menu links (where applicable) and a Back to Help Center button.
+                        <strong>Interactive Gantt Bar Edge Resizing:</strong> grab the left or right edge of any leaf
+                        task bar with a live calendar-snapped preview tooltip, Esc to cancel, and single-step Ctrl+Z
+                        undo via the CommandStack.
                       </li>
                       <li>
-                        <strong>Dedicated Customizations Guide:</strong> explains menus &amp; ribbon customization,
-                        Gantt bar styles, bar colors &amp; theme fallbacks, dependency arrow visibility, Task Table
-                        fonts/colors &amp; WBS 0 summary row, columns/duration units/row height, working time &amp;
-                        holidays, and the Task Information pane.
+                        <strong>Auto-Save &amp; Crash Recovery:</strong> quiet atomic recovery snapshots every 60
+                        seconds when unsaved changes exist (<code>~/.local/share/GanttRight/recovery/</code>),
+                        automatic cleanup on save/close, and Restore / Discard prompt on next launch.
                       </li>
                       <li>
-                        <strong>Synced Dependency Lines / Arrows Toggle:</strong> File Settings now surfaces a clearly
-                        labeled “Show dependency lines / arrows in Gantt chart” checkbox in both Bar Colors &amp;
-                        Style and Gantt Display Area, updating the live bar preview immediately.
+                        <strong>Adjustable Column Order &amp; Persistent Widths:</strong> drag-and-drop column
+                        reordering across Task, Resource Sheet, Resource Usage, and Task Usage views with pinned ID,
+                        toggleable WBS, and pinned Task Name / Resource Name, persistent column widths and splitter
+                        positions across sessions, and Reset Columns to Default per view.
                       </li>
                       <li>
-                        <strong>Task Information Quick Close:</strong> added a compact × close button in the top-right
-                        header of the Task Information pane so it can be dismissed without switching to the Task tab.
-                      </li>
-                      <li>
-                        <strong>About This Release Page:</strong> replaced the Release Roadmap tab with this full
-                        narrative summary of what the current release introduces over version 1.1.
-                      </li>
-                      <li>
-                        <strong>Feedback Menu Item:</strong> added a dedicated Feedback page with a product overview
-                        and direct links to GitHub Discussions for New Ideas and Bugs &amp; Fixes.
+                        <strong>Refined Fluent Ribbon &amp; Packaging:</strong> larger readable ribbon fonts (13px
+                        buttons/tabs, 12px captions), compact left-packed groups without excess horizontal whitespace,
+                        streamlined 3-button Help tab, Narrative Help submenus, Feedback links, and updated AppImage
+                        packaging with bundled <code>samples/</code>.
                       </li>
                     </ul>
                   </div>
 
                   <p className="text-xs leading-relaxed" style={{ color: tokens.muted }}>
-                    <strong>Note on baseline status:</strong> GanttRight 1.2.1 is currently in progress and has not
-                    yet been baselined. GanttRight 1.1 (v1.1.0)—which introduced direct binary .mpp import,
-                    spelled-out constraints with Constraint Date toggling, tabbed Task Information (Predecessors 5–30
-                    rows and Resources 3–30 rows), and grouped leveling undo—remains the latest baselined release and
-                    download bundle until you choose to baseline 1.2.1.
+                    <strong>Baseline status:</strong> GanttRight 1.2.3 (v1.2.3) is the current baselined production
+                    release and primary Linux download bundle. Previous archives (1.0, 1.1, 1.2.1, and 1.2.2) remain
+                    preserved.
                   </p>
                 </div>
               ) : (

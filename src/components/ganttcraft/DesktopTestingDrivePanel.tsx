@@ -97,7 +97,7 @@ export function DesktopTestingDrivePanel({ tokens, onNotify }: DesktopTestingDri
   const [folderSearch, setFolderSearch] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<DriveFolder | null>(null);
 
-  const [docTitle, setDocTitle] = useState('GanttRight Desktop Test Plan (v1.2.1 & v1.1)');
+  const [docTitle, setDocTitle] = useState('GanttRight Desktop Test Plan (v1.2.3 & v1.1)');
   const [uploadFormat, setUploadFormat] = useState<UploadFormat>('google_doc');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -247,8 +247,8 @@ export function DesktopTestingDrivePanel({ tokens, onNotify }: DesktopTestingDri
         <div>
           <h1 className="text-2xl font-bold">Desktop Testing &amp; Google Drive</h1>
           <p className="text-sm mt-1" style={{ color: tokens.muted }}>
-            Full {TOTAL_DESKTOP_TEST_CASES}-case manual test checklist covering GanttRight 1.2.1 (pre-release) and 1.1
-            (baseline), including crash regression checks for Task Information tab switching.
+            Full {TOTAL_DESKTOP_TEST_CASES}-case manual test checklist covering GanttRight 1.2.3 (baselined) and 1.1
+            (previous baseline), including regression checks for Usage grids, edge resizing, recovery, and column layout.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
