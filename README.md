@@ -167,13 +167,28 @@ The build script runs the test suite, packages a PyInstaller `--onedir` bundle, 
 
 ## Roadmap
 
-### GanttRight 1.2 (Next Planned — Incremental Sub-Builds `1.2.1`, `1.2.2`, ...)
-- Interactive **drag-resizing of task bar duration edges** on the Gantt chart.
-- **Custom columns and custom fields for tasks**, rolled out incrementally across sub-builds (`1.2.1`, `1.2.2`, etc.).
+### GanttRight 1.2.1 *(Current Pre-Release)*
+- Rounded `#1D6F42` splash screen (~6s) with **Gantt***Right***™** wordmark, blank startup project with bundled `samples/sample_schedule.xml`, Help Center & GitHub Discussions Feedback links, and Task Information tab-switching crash fix.
 
-### Future Backlog
-- Multi-page Gantt pagination for PDF export/printing.
-- Earned-value (BCWS / BCWP / ACWP) S-curves.
+### GanttRight 1.2.2 *(Next Planned)*
+- **Time-phased usage grids** (**Resource Usage** & **Task Usage**) to inspect day-by-day and week-by-week allocation and pinpoint overallocations.
+- Interactive **drag-resizing of task bar duration edges** directly on the Gantt chart.
+- **Auto-save & crash recovery** with quiet background snapshots (`~/.local/share/GanttRight/recovery/`) and a restore prompt on next launch.
+- **Adjustable column order across all column-based views** (Task view, Resource Sheet, and upcoming Resource Usage / Task Usage grids) with persistent saved layout.
+
+### GanttRight 1.2.3 *(Full Production Release & External Launch)*
+- **Custom columns and custom fields for tasks**, completing the launch-ready feature set for external promotion.
+- **Crisp PNG / SVG Gantt export** (replaces printing) for sharing timelines directly in Slack, email, wikis, and slide decks.
+- **Quick Task Search & Filter Bar (`Ctrl+F`)** to filter by task name, assigned resource, milestone, late/overdue, or incomplete.
+- **Baseline variance / “Slipped vs. Baseline” indicator & filter** *(optional polish)* for quick standup reviews without EVMS overhead.
+
+### GanttRight 1.3 *(Post-Launch Linux Power-User Release)*
+- **Headless CLI mode** (`ganttright --check`, `--export-csv`, `--export-svg`) for scripted schedule validation and snapshots in Linux/CI workflows.
+- **Native `.deb` packaging** with MIME type associations alongside the portable `amd64` AppImage.
+
+### Explicitly Deprioritized / Out of Scope
+- **EVMS (BCWS / BCWP / ACWP) & S-curves:** Organizations doing formal earned-value management are better served by dedicated EVMS tools.
+- **Multi-page plotted Gantt printing:** Kept intentionally low priority in favor of PNG/SVG export, XML, CSV, and basic PDF sharing.
 
 ---
 
