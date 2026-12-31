@@ -474,6 +474,11 @@ class TestIoAndConfig(unittest.TestCase):
         appimage_src = (root / "packaging" / "build_appimage.sh").read_text(encoding="utf-8")
         self.assertIn('VERSION="1.2.2"', appimage_src)
         self.assertIn("def _capture_layout_config(", main_src)
+        ribbon_src = (root / "ganttcraft" / "ui" / "ribbon.py").read_text(encoding="utf-8")
+        self.assertNotIn("QSizePolicy.Policy.MinimumExpanding", ribbon_src)
+        self.assertIn("wrap.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Expanding)", ribbon_src)
+        self.assertIn("self.body_layout.addStretch(1)", ribbon_src)
+        self.assertIn("self.tab_layout.addStretch(1)", ribbon_src)
 
 
 # ---------------------------------------------------------------------------

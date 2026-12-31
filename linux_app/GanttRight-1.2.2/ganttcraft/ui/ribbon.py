@@ -285,9 +285,10 @@ class FluentRibbon(QFrame):
 
         file_btn = QPushButton("File [F]" if self._keytips_visible else "File")
         file_btn.setObjectName("fileTabBtn")
+        file_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         file_btn.clicked.connect(self.file_clicked.emit)
-        self.tab_layout.addWidget(file_btn)
+        self.tab_layout.addWidget(file_btn, 0)
 
         visible_tabs = [t for t in config.tabs if t.visible]
         if visible_tabs and not any(t.tab_id == self._active_tab_id for t in visible_tabs):
@@ -297,14 +298,15 @@ class FluentRibbon(QFrame):
             label = f"{tab.label} [{tab.keytip}]" if self._keytips_visible else tab.label
             btn = QPushButton(label)
             btn.setObjectName("ribbonTabBtn")
+            btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setCheckable(True)
             btn.setChecked(tab.tab_id == self._active_tab_id and not config.collapsed)
             btn.clicked.connect(lambda _=False, tid=tab.tab_id: self._switch_tab(tid))
             self._tab_group.addButton(btn)
-            self.tab_layout.addWidget(btn)
+            self.tab_layout.addWidget(btn, 0)
 
-        self.tab_layout.addStretch()
+        self.tab_layout.addStretch(1)
 
         collapse_btn = QToolButton()
         collapse_btn.setObjectName("ribbonCollapseBtn")
@@ -313,7 +315,7 @@ class FluentRibbon(QFrame):
         collapse_btn.setFixedSize(26, 24)
         collapse_btn.setToolTip("Expand ribbon" if config.collapsed else "Collapse ribbon")
         collapse_btn.clicked.connect(self._toggle_collapse)
-        self.tab_layout.addWidget(collapse_btn)
+        self.tab_layout.addWidget(collapse_btn, 0)
 
         self.body.setVisible(not config.collapsed)
         self._render_active_groups(visible_tabs)
@@ -347,25 +349,27 @@ class FluentRibbon(QFrame):
             return
 
         for idx, group in enumerate(active.groups):
-            self.body_layout.addWidget(self._build_group(group))
+            self.body_layout.addWidget(self._build_group(group), 0)
             if idx < len(active.groups) - 1:
                 sep = QFrame()
                 sep.setObjectName("groupSeparator")
                 sep.setFixedWidth(1)
                 sep.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
-                self.body_layout.addWidget(sep)
-        self.body_layout.addStretch()
+                self.body_layout.addWidget(sep, 0)
+        self.body_layout.addStretch(1)
 
     def _build_group(self, group: RibbonGroupConfig) -> QWidget:
         wrap = QWidget()
         wrap.setStyleSheet("background: transparent;")
+        wrap.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Expanding)
         v = QVBoxLayout(wrap)
-        v.setContentsMargins(8, 2, 8, 2)
+        v.setContentsMargins(6, 2, 6, 2)
         v.setSpacing(2)
 
         controls = QHBoxLayout()
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(3)
+        controls.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         small_bucket: List[str] = []
 
         if group.group_id == "view_zoom" and self._usage_zoom_active:
@@ -445,7 +449,7 @@ class FluentRibbon(QFrame):
                 btn.setIcon(make_icon(cmd_id, icon_clr, 22))
                 btn.setIconSize(QSize(20, 20))
                 btn.setText(COMMAND_LABELS.get(cmd_id, cmd_id))
-                btn.setMinimumWidth(56)
+                btn.setMinimumWidth(52)
                 btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
             else:
                 btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -453,7 +457,7 @@ class FluentRibbon(QFrame):
                 btn.setIconSize(QSize(14, 14))
                 btn.setText(COMMAND_LABELS.get(cmd_id, cmd_id))
                 btn.setFixedHeight(24)
-                btn.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Fixed)
+                btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             btn.setToolTip(COMMAND_LABELS.get(cmd_id, cmd_id))
             if cmd_id == "table_columns" and not self._table_columns_enabled:
                 btn.setEnabled(False)
@@ -467,6 +471,7 @@ class FluentRibbon(QFrame):
                 return
             col = QWidget()
             col.setStyleSheet("background: transparent;")
+            col.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
             col_layout = QVBoxLayout(col)
             col_layout.setContentsMargins(0, 0, 0, 0)
             col_layout.setSpacing(1)
@@ -479,7 +484,7 @@ class FluentRibbon(QFrame):
         for item in group.items:
             if item.size == "large":
                 flush_small()
-                controls.addWidget(make_btn(item.command_id, large=True))
+                controls.addWidget(make_btn(item.command_id, large=True), 0)
             else:
                 small_bucket.append(item.command_id)
                 if len(small_bucket) == 3:
