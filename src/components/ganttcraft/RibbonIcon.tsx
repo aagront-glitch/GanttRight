@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardPaste,
+  Columns3,
   Copy,
   Diamond,
   FileCode2,
@@ -123,6 +124,8 @@ export function RibbonIcon({ id, className }: { id: string; className?: string }
       return <Maximize2 className={cls} aria-hidden="true" />;
     case 'collapse_all':
       return <Minimize2 className={cls} aria-hidden="true" />;
+    case 'table_columns':
+      return <Columns3 className={cls} aria-hidden="true" />;
     case 'zoom_in':
       return <ZoomIn className={cls} aria-hidden="true" />;
     case 'zoom_out':

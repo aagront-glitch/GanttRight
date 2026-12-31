@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, FileSpreadsheet, FolderTree, GitBranch, Users } from 'lucide-react';
+import { BarChart3, CalendarRange, FileSpreadsheet, FolderTree, GitBranch, Users } from 'lucide-react';
 import { BackstageView } from './components/ganttcraft/BackstageView';
 import { FileSettingsModal } from './components/ganttcraft/FileSettingsModal';
 import { FluentRibbon } from './components/ganttcraft/FluentRibbon';
@@ -13,6 +13,7 @@ import { HelpPanel, type HelpSectionId } from './components/ganttcraft/HelpPanel
 import { OptionsModal } from './components/ganttcraft/OptionsModal';
 import { OtherViews } from './components/ganttcraft/OtherViews';
 import { SaveBaselineModal } from './components/ganttcraft/SaveBaselineModal';
+import { TableColumnsModal, type SelectableColumnDef } from './components/ganttcraft/TableColumnsModal';
 import {
   BASELINED_LINUX_RELEASE,
   PRE_RELEASE_LINUX_BUILD,
@@ -29,6 +30,11 @@ import {
   levelProjectResourcesWithSteps,
   scheduleProject,
 } from './ganttcraft/scheduler';
+import {
+  DEFAULT_DATE_FORMATS,
+  resolveDateFormat,
+  type UsageTimeScale,
+} from './ganttcraft/timephased';
 import {
   createDefaultFileSettings,
   createDefaultRibbon,
@@ -152,6 +158,82 @@ function ensureHelpInRibbon(ribbon: AppSettings['ribbon']): AppSettings['ribbon'
   };
 }
 
+type OtherTableViewId = 'resources' | 'wbs' | 'resource_usage' | 'task_usage';
+
+const OTHER_TABLE_COLUMNS_META: Record<
+  OtherTableViewId,
+  { title: string; subtitle: string; columns: SelectableColumnDef[] }
+> = {
+  resources: {
+    title: 'Resource Sheet Columns',
+    subtitle: 'Choose which columns appear in the Resource Sheet table.',
+    columns: [
+      { id: 'name', label: 'Name', locked: true },
+      { id: 'initials', label: 'Initials' },
+      { id: 'type', label: 'Type' },
+      { id: 'maxUnits', label: 'Max Units' },
+      { id: 'standardRate', label: 'Std Rate ($/h)' },
+      { id: 'group', label: 'Group' },
+      { id: 'action', label: 'Action' },
+    ],
+  },
+  wbs: {
+    title: 'WBS View Columns',
+    subtitle: 'Choose which columns appear in the Work Breakdown Structure table.',
+    columns: [
+      { id: 'wbs', label: 'WBS' },
+      { id: 'task', label: 'Task', locked: true },
+      { id: 'duration', label: 'Duration' },
+      { id: 'work', label: 'Work' },
+      { id: 'progress', label: 'Progress' },
+      { id: 'slack', label: 'Slack' },
+      { id: 'critical', label: 'Critical' },
+    ],
+  },
+  resource_usage: {
+    title: 'Resource Usage Columns',
+    subtitle: 'Choose which columns appear on the left Table Area.',
+    columns: [
+      { id: 'name', label: 'Resource / Task', locked: true },
+      { id: 'work', label: 'Work' },
+      { id: 'info', label: 'Info' },
+    ],
+  },
+  task_usage: {
+    title: 'Task Usage Columns',
+    subtitle: 'Choose which columns appear on the left Table Area.',
+    columns: [
+      { id: 'name', label: 'Task / Resource', locked: true },
+      { id: 'work', label: 'Work' },
+      { id: 'info', label: 'Info' },
+    ],
+  },
+};
+
+function isTableView(view: ViewId): boolean {
+  return view !== 'network' && view !== 'report';
+}
+
+function ensureTableColumnsInRibbon(ribbon: AppSettings['ribbon']): AppSettings['ribbon'] {
+  return {
+    ...ribbon,
+    tabs: ribbon.tabs.map((tab) => {
+      if (tab.tabId !== 'view') return tab;
+      return {
+        ...tab,
+        groups: tab.groups.map((grp) => {
+          if (grp.groupId !== 'view_data') return grp;
+          if (grp.items.some((it) => it.commandId === 'table_columns')) return grp;
+          return {
+            ...grp,
+            items: [...grp.items, { commandId: 'table_columns', size: 'large' as const }],
+          };
+        }),
+      };
+    }),
+  };
+}
+
 function loadSettings(): AppSettings {
   const defaultFile = createDefaultFileSettings();
   const fallback: AppSettings = {
@@ -162,6 +244,9 @@ function loadSettings(): AppSettings {
     recentFiles: [],
     ribbon: createDefaultRibbon(),
     fileSettings: defaultFile,
+    usageTimescale: 'day',
+    usageDateFormats: { ...DEFAULT_DATE_FORMATS },
+    usageLeftColWidths: [220, 72, 128],
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -170,9 +255,11 @@ function loadSettings(): AppSettings {
     return {
       ...fallback,
       ...parsed,
-      ribbon: ensureHelpInRibbon(
-        ensureFileSettingsInRibbon(
-          parsed.ribbon?.tabs?.length ? parsed.ribbon : fallback.ribbon
+      ribbon: ensureTableColumnsInRibbon(
+        ensureHelpInRibbon(
+          ensureFileSettingsInRibbon(
+            parsed.ribbon?.tabs?.length ? parsed.ribbon : fallback.ribbon
+          )
         )
       ),
       fileSettings: {
@@ -191,6 +278,18 @@ function loadSettings(): AppSettings {
           ...(parsed.fileSettings?.taskTable ?? {}),
         },
       },
+      usageTimescale:
+        parsed.usageTimescale === 'week' || parsed.usageTimescale === 'month'
+          ? parsed.usageTimescale
+          : 'day',
+      usageDateFormats: {
+        ...DEFAULT_DATE_FORMATS,
+        ...(parsed.usageDateFormats ?? {}),
+      },
+      usageLeftColWidths:
+        Array.isArray(parsed.usageLeftColWidths) && parsed.usageLeftColWidths.length === 3
+          ? (parsed.usageLeftColWidths.map((w) => Math.max(48, Math.min(560, Number(w) || 120))) as [number, number, number])
+          : [220, 72, 128],
     };
   } catch {
     return fallback;
@@ -222,11 +321,13 @@ export default function App() {
   const [backstageSection, setBackstageSection] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [fileSettingsTab, setFileSettingsTab] = useState<'bars' | 'columns' | 'task_table' | 'working_time' | 'gantt' | null>(null);
+  const [tableColumnsView, setTableColumnsView] = useState<OtherTableViewId | null>(null);
   const [baselineModalOpen, setBaselineModalOpen] = useState(false);
   const [helpSection, setHelpSection] = useState<HelpSectionId | null>(null);
   const [keytipsVisible, setKeytipsVisible] = useState(false);
   const [clipboardTask, setClipboardTask] = useState<TaskItem | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [usageExpandSignal, setUsageExpandSignal] = useState<{ kind: 'expand' | 'collapse'; seq: number } | null>(null);
 
   const undoStack = useRef<ReversibleCommand[]>([]);
   const redoStack = useRef<ReversibleCommand[]>([]);
@@ -914,11 +1015,35 @@ export default function App() {
         setProject((prev) => scheduleProject(prev).project);
         notify('Schedule recalculated');
         break;
+      case 'expand_all':
+        if (activeView === 'resource_usage' || activeView === 'task_usage') {
+          setUsageExpandSignal((prev) => ({ kind: 'expand', seq: (prev?.seq ?? 0) + 1 }));
+        }
+        break;
+      case 'collapse_all':
+        if (activeView === 'resource_usage' || activeView === 'task_usage') {
+          setUsageExpandSignal((prev) => ({ kind: 'collapse', seq: (prev?.seq ?? 0) + 1 }));
+        }
+        break;
       case 'zoom_in':
-        setSettings((s) => ({ ...s, zoomPxPerDay: Math.min(72, s.zoomPxPerDay + 6) }));
+        if (activeView === 'resource_usage' || activeView === 'task_usage') {
+          const order: UsageTimeScale[] = ['month', 'week', 'day'];
+          const cur = settings.usageTimescale ?? 'day';
+          const nxt = order[Math.min(order.length - 1, order.indexOf(cur) + 1)];
+          setSettings((s) => ({ ...s, usageTimescale: nxt }));
+        } else {
+          setSettings((s) => ({ ...s, zoomPxPerDay: Math.min(72, s.zoomPxPerDay + 6) }));
+        }
         break;
       case 'zoom_out':
-        setSettings((s) => ({ ...s, zoomPxPerDay: Math.max(16, s.zoomPxPerDay - 6) }));
+        if (activeView === 'resource_usage' || activeView === 'task_usage') {
+          const order: UsageTimeScale[] = ['month', 'week', 'day'];
+          const cur = settings.usageTimescale ?? 'day';
+          const nxt = order[Math.max(0, order.indexOf(cur) - 1)];
+          setSettings((s) => ({ ...s, usageTimescale: nxt }));
+        } else {
+          setSettings((s) => ({ ...s, zoomPxPerDay: Math.max(16, s.zoomPxPerDay - 6) }));
+        }
         break;
       case 'zoom_fit':
         setSettings((s) => ({ ...s, zoomPxPerDay: 28 }));
@@ -938,6 +1063,18 @@ export default function App() {
         break;
       case 'file_settings_columns':
         setFileSettingsTab('columns');
+        break;
+      case 'table_columns':
+        if (activeView === 'gantt') {
+          setFileSettingsTab('columns');
+        } else if (
+          activeView === 'resources' ||
+          activeView === 'wbs' ||
+          activeView === 'resource_usage' ||
+          activeView === 'task_usage'
+        ) {
+          setTableColumnsView(activeView);
+        }
         break;
       case 'file_settings_gantt':
         setFileSettingsTab('gantt');
@@ -1004,6 +1141,28 @@ export default function App() {
         showCritical={settings.showCritical}
         showInspector={settings.showInspector}
         keytipsVisible={keytipsVisible}
+        usageZoomActive={activeView === 'resource_usage' || activeView === 'task_usage'}
+        tableColumnsEnabled={isTableView(activeView)}
+        usageTimescale={settings.usageTimescale ?? 'day'}
+        usageDateFormat={resolveDateFormat(
+          settings.usageTimescale ?? 'day',
+          settings.usageDateFormats?.[settings.usageTimescale ?? 'day']
+        )}
+        onUsageTimescaleChange={(scale) =>
+          setSettings((s) => ({ ...s, usageTimescale: scale }))
+        }
+        onUsageDateFormatChange={(fmt) =>
+          setSettings((s) => {
+            const ts = s.usageTimescale ?? 'day';
+            return {
+              ...s,
+              usageDateFormats: {
+                ...(s.usageDateFormats ?? DEFAULT_DATE_FORMATS),
+                [ts]: fmt,
+              },
+            };
+          })
+        }
         onCommand={handleCommand}
         onOpenBackstage={(sec) => setBackstageSection(sec ?? 'info')}
         onToggleCollapse={() =>
@@ -1038,6 +1197,28 @@ export default function App() {
           project={scheduled.project}
           overallocations={scheduled.overallocations}
           tokens={tokens}
+          hoursPerDay={settings.fileSettings.workingTime.hoursPerDay}
+          workingWeekdays={settings.fileSettings.workingTime.workingWeekdays}
+          usageTimescale={settings.usageTimescale ?? 'day'}
+          usageDateFormats={settings.usageDateFormats ?? DEFAULT_DATE_FORMATS}
+          usageLeftColWidths={settings.usageLeftColWidths ?? [220, 72, 128]}
+          tableHiddenColumns={settings.tableHiddenColumns}
+          usageExpandSignal={usageExpandSignal}
+          onUsageTimescaleChange={(scale) =>
+            setSettings((s) => ({ ...s, usageTimescale: scale }))
+          }
+          onUsageDateFormatChange={(scale, fmt) =>
+            setSettings((s) => ({
+              ...s,
+              usageDateFormats: {
+                ...(s.usageDateFormats ?? DEFAULT_DATE_FORMATS),
+                [scale]: fmt,
+              },
+            }))
+          }
+          onUsageLeftColWidthsChange={(widths) =>
+            setSettings((s) => ({ ...s, usageLeftColWidths: widths }))
+          }
           onEditResource={handleEditResource}
           onAddResource={() => handleCommand('add_resource')}
           onDeleteResource={handleDeleteResource}
@@ -1045,6 +1226,7 @@ export default function App() {
             setSelectedTaskId(id);
             setActiveView('gantt');
           }}
+          onNotify={notify}
         />
       )}
 
@@ -1076,6 +1258,7 @@ export default function App() {
                 { id: 'network', icon: GitBranch, title: 'Network Diagram' },
                 { id: 'resources', icon: Users, title: 'Resource Sheet' },
                 { id: 'resource_usage', icon: FileSpreadsheet, title: 'Resource Usage' },
+                { id: 'task_usage', icon: CalendarRange, title: 'Task Usage' },
                 { id: 'wbs', icon: FolderTree, title: 'WBS View' },
               ] as const
             ).map(({ id, icon: Icon, title }) => (
@@ -1200,6 +1383,28 @@ export default function App() {
             notify('Applied File Settings');
           }}
           onClose={() => setFileSettingsTab(null)}
+        />
+      )}
+
+      {tableColumnsView && (
+        <TableColumnsModal
+          title={OTHER_TABLE_COLUMNS_META[tableColumnsView].title}
+          subtitle={OTHER_TABLE_COLUMNS_META[tableColumnsView].subtitle}
+          columns={OTHER_TABLE_COLUMNS_META[tableColumnsView].columns}
+          hiddenColumnIds={settings.tableHiddenColumns?.[tableColumnsView] ?? []}
+          tokens={tokens}
+          onApply={(hiddenIds) => {
+            setSettings((prev) => ({
+              ...prev,
+              tableHiddenColumns: {
+                ...(prev.tableHiddenColumns ?? {}),
+                [tableColumnsView]: hiddenIds,
+              },
+            }));
+            setTableColumnsView(null);
+            notify('Updated table columns');
+          }}
+          onClose={() => setTableColumnsView(null)}
         />
       )}
 

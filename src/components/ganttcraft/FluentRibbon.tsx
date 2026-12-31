@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { ArrowDownRight, ChevronDown, Download } from 'lucide-react';
 import {
+  DATE_FORMAT_OPTIONS,
+  resolveDateFormat,
+  type UsageTimeScale,
+} from '../../ganttcraft/timephased';
+import {
   COMMAND_LABELS,
   type RibbonConfig,
   type RibbonGroupConfig,
@@ -17,6 +22,12 @@ interface FluentRibbonProps {
   showCritical: boolean;
   showInspector: boolean;
   keytipsVisible: boolean;
+  usageZoomActive?: boolean;
+  tableColumnsEnabled?: boolean;
+  usageTimescale?: UsageTimeScale;
+  usageDateFormat?: string;
+  onUsageTimescaleChange?: (scale: UsageTimeScale) => void;
+  onUsageDateFormatChange?: (fmt: string) => void;
   onCommand: (commandId: string) => void;
   onOpenBackstage: (initialSection?: string) => void;
   onToggleCollapse: () => void;
@@ -32,6 +43,12 @@ export function FluentRibbon({
   showCritical,
   showInspector,
   keytipsVisible,
+  usageZoomActive = false,
+  tableColumnsEnabled = true,
+  usageTimescale = 'day',
+  usageDateFormat = 'day_short',
+  onUsageTimescaleChange,
+  onUsageDateFormatChange,
   onCommand,
   onOpenBackstage,
   onToggleCollapse,
@@ -44,12 +61,76 @@ export function FluentRibbon({
   const activeTab =
     visibleTabs.find((t) => t.tabId === activeTabId) ?? visibleTabs[0] ?? null;
 
-  const isDisabled = (cid: string) => (cid === 'undo' && !canUndo) || (cid === 'redo' && !canRedo);
+  const isDisabled = (cid: string) =>
+    (cid === 'undo' && !canUndo) ||
+    (cid === 'redo' && !canRedo) ||
+    (cid === 'table_columns' && !tableColumnsEnabled);
+  const getTitle = (cid: string) =>
+    cid === 'table_columns' && !tableColumnsEnabled
+      ? 'Available only in views containing a table'
+      : (COMMAND_LABELS[cid] ?? cid);
   const isToggled = (cid: string) =>
     (cid === 'toggle_critical' && showCritical) ||
     (cid === 'toggle_inspector' && showInspector);
 
   const renderGroup = (group: RibbonGroupConfig) => {
+    if (group.groupId === 'view_zoom' && usageZoomActive) {
+      const resolvedFmt = resolveDateFormat(usageTimescale, usageDateFormat);
+      return (
+        <div
+          key={group.groupId}
+          className="flex flex-col justify-between px-2.5 shrink-0 h-[86px]"
+          style={{ borderRight: `1px solid ${tokens.border}` }}
+        >
+          <div className="flex flex-col justify-center gap-1.5 flex-1 min-h-0">
+            <label className="flex items-center justify-end gap-1.5 text-[11px]" style={{ color: tokens.text }}>
+              <span className="whitespace-nowrap" style={{ color: tokens.muted }}>View by:</span>
+              <select
+                value={usageTimescale}
+                onChange={(e) => onUsageTimescaleChange?.(e.target.value as UsageTimeScale)}
+                className="rounded-[4px] border px-1.5 py-0.5 text-[11px] w-[132px] cursor-pointer"
+                style={{
+                  background: tokens.surface,
+                  borderColor: tokens.border,
+                  color: tokens.text,
+                }}
+              >
+                <option value="day">Days</option>
+                <option value="week">Weeks</option>
+                <option value="month">Months</option>
+              </select>
+            </label>
+
+            <label className="flex items-center justify-end gap-1.5 text-[11px]" style={{ color: tokens.text }}>
+              <span className="whitespace-nowrap" style={{ color: tokens.muted }}>Date format:</span>
+              <select
+                value={resolvedFmt}
+                onChange={(e) => onUsageDateFormatChange?.(e.target.value)}
+                className="rounded-[4px] border px-1.5 py-0.5 text-[11px] w-[132px] cursor-pointer"
+                style={{
+                  background: tokens.surface,
+                  borderColor: tokens.border,
+                  color: tokens.text,
+                }}
+              >
+                {DATE_FORMAT_OPTIONS[usageTimescale].map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="flex items-center justify-center relative pt-0.5">
+            <span className="text-[10px] select-none truncate" style={{ color: tokens.muted }}>
+              {group.label}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
     const columns: Array<{ kind: 'large'; cmd: string } | { kind: 'smallCol'; cmds: string[] }> = [];
     let pendingSmall: string[] = [];
 
@@ -96,7 +177,7 @@ export function FluentRibbon({
                 onMouseLeave={(e) => {
                   e.currentTarget.style.background = isToggled(col.cmd) ? tokens.hover : 'transparent';
                 }}
-                title={COMMAND_LABELS[col.cmd] ?? col.cmd}
+                title={getTitle(col.cmd)}
               >
                 <span style={{ color: isToggled(col.cmd) ? tokens.accent : tokens.text }}>
                   <RibbonIcon id={col.cmd} className="w-[18px] h-[18px]" />
@@ -124,6 +205,7 @@ export function FluentRibbon({
                     onMouseLeave={(e) => {
                       e.currentTarget.style.background = isToggled(cmd) ? tokens.hover : 'transparent';
                     }}
+                    title={getTitle(cmd)}
                   >
                     <span style={{ color: isToggled(cmd) ? tokens.accent : tokens.muted }}>
                       <RibbonIcon id={cmd} className="w-3.5 h-3.5" />

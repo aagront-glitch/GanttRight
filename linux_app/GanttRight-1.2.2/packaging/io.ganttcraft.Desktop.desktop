@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GanttRight
+GenericName=Project Manager
+Comment=Desktop project scheduling suite with CPM engine and Fluent ribbon
+Exec=ganttcraft %f
+Icon=io.ganttcraft.Desktop
+Terminal=false
+Categories=Office;ProjectManagement;
+MimeType=application/xml;application/x-project-mpx;
+StartupWMClass=io.ganttcraft.Desktop

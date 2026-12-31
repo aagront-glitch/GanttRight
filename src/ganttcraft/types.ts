@@ -373,6 +373,10 @@ export interface AppSettings {
   recentFiles: string[];
   ribbon: RibbonConfig;
   fileSettings: FileSettings;
+  usageTimescale?: 'day' | 'week' | 'month';
+  usageDateFormats?: Record<'day' | 'week' | 'month', string>;
+  usageLeftColWidths?: [number, number, number];
+  tableHiddenColumns?: Partial<Record<'resources' | 'wbs' | 'resource_usage' | 'task_usage', string[]>>;
 }
 
 export interface ThemeTokens {
@@ -507,6 +511,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   filter_critical: 'Critical Only',
   expand_all: 'Expand All',
   collapse_all: 'Collapse All',
+  table_columns: 'Table Columns',
   zoom_in: 'Zoom In',
   zoom_out: 'Zoom Out',
   zoom_fit: 'Entire Project',
@@ -698,6 +703,7 @@ export function createDefaultRibbon(): RibbonConfig {
               { commandId: 'filter_critical', size: 'small' },
               { commandId: 'expand_all', size: 'small' },
               { commandId: 'collapse_all', size: 'small' },
+              { commandId: 'table_columns', size: 'large' },
             ],
           },
           {

@@ -32,11 +32,11 @@ export const BASELINED_LINUX_RELEASE: LinuxReleaseSpec = {
  * Current unbaselined in-progress Linux amd64 pre-release for download & testing.
  */
 export const PRE_RELEASE_LINUX_BUILD: LinuxReleaseSpec = {
-  label: 'GanttRight 1.2.1 (Pre-Release)',
-  version: '1.2.1',
-  folder: 'GanttRight-1.2.1',
-  zipFolder: 'GanttRight-1.2.1-linux-amd64-pre-release',
-  zipFilename: 'GanttRight-1.2.1-linux-amd64-pre-release.zip',
+  label: 'GanttRight 1.2.2 (Pre-Release)',
+  version: '1.2.2',
+  folder: 'GanttRight-1.2.2',
+  zipFolder: 'GanttRight-1.2.2-linux-amd64-pre-release',
+  zipFilename: 'GanttRight-1.2.2-linux-amd64-pre-release.zip',
   preRelease: true,
 };
 
@@ -58,10 +58,10 @@ const BASELINED_MODULES = import.meta.glob(
 
 const PRE_RELEASE_MODULES = import.meta.glob(
   [
-    '/linux_app/GanttRight-1.2.1/**/*',
-    '!/linux_app/GanttRight-1.2.1/**/*.zip',
-    '!/linux_app/GanttRight-1.2.1/**/__pycache__/**',
-    '!/linux_app/GanttRight-1.2.1/**/*.pyc',
+    '/linux_app/GanttRight-1.2.2/**/*',
+    '!/linux_app/GanttRight-1.2.2/**/*.zip',
+    '!/linux_app/GanttRight-1.2.2/**/__pycache__/**',
+    '!/linux_app/GanttRight-1.2.2/**/*.pyc',
   ],
   {
     query: '?raw',

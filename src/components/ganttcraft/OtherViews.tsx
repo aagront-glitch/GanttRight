@@ -3,22 +3,35 @@ import {
   fmtShortDate,
   type OverallocationSlot,
 } from '../../ganttcraft/scheduler';
+import type { UsageTimeScale } from '../../ganttcraft/timephased';
 import type {
   ProjectData,
   ResourceItem,
   ThemeTokens,
   ViewId,
 } from '../../ganttcraft/types';
+import { UsageGridView } from './UsageGridView';
 
 interface OtherViewsProps {
   view: Exclude<ViewId, 'gantt'>;
   project: ProjectData;
   overallocations: OverallocationSlot[];
   tokens: ThemeTokens;
+  hoursPerDay: number;
+  workingWeekdays: number[];
+  usageTimescale: UsageTimeScale;
+  usageDateFormats: Record<UsageTimeScale, string>;
+  usageLeftColWidths: [number, number, number];
+  tableHiddenColumns?: Partial<Record<'resources' | 'wbs' | 'resource_usage' | 'task_usage', string[]>>;
+  usageExpandSignal?: { kind: 'expand' | 'collapse'; seq: number } | null;
+  onUsageTimescaleChange: (scale: UsageTimeScale) => void;
+  onUsageDateFormatChange: (scale: UsageTimeScale, fmt: string) => void;
+  onUsageLeftColWidthsChange: (widths: [number, number, number]) => void;
   onEditResource: (id: number, patch: Partial<ResourceItem>) => void;
   onAddResource: () => void;
   onDeleteResource: (id: number) => void;
   onSelectTaskForGantt: (id: number) => void;
+  onNotify?: (msg: string) => void;
 }
 
 export function OtherViews({
@@ -26,10 +39,21 @@ export function OtherViews({
   project,
   overallocations,
   tokens,
+  hoursPerDay,
+  workingWeekdays,
+  usageTimescale,
+  usageDateFormats,
+  usageLeftColWidths,
+  tableHiddenColumns,
+  usageExpandSignal,
+  onUsageTimescaleChange,
+  onUsageDateFormatChange,
+  onUsageLeftColWidthsChange,
   onEditResource,
   onAddResource,
   onDeleteResource,
   onSelectTaskForGantt,
+  onNotify,
 }: OtherViewsProps) {
   if (view === 'network') {
     const leaves = project.tasks.filter((t) => !t.summary);
@@ -131,6 +155,13 @@ export function OtherViews({
   }
 
   if (view === 'resources') {
+    const hidden = new Set(tableHiddenColumns?.resources ?? []);
+    const showInitials = !hidden.has('initials');
+    const showType = !hidden.has('type');
+    const showMaxUnits = !hidden.has('maxUnits');
+    const showStdRate = !hidden.has('standardRate');
+    const showGroup = !hidden.has('group');
+    const showAction = !hidden.has('action');
     return (
       <div className="flex-1 overflow-auto p-5 space-y-4" style={{ background: tokens.windowBg, color: tokens.text }}>
         <div className="flex items-center justify-between">
@@ -155,12 +186,12 @@ export function OtherViews({
             <thead>
               <tr style={{ background: tokens.surfaceAlt, color: tokens.muted }}>
                 <th className="text-left px-3 py-2 font-semibold">Name</th>
-                <th className="text-left px-3 py-2 font-semibold w-24">Initials</th>
-                <th className="text-left px-3 py-2 font-semibold w-28">Type</th>
-                <th className="text-right px-3 py-2 font-semibold w-28">Max Units</th>
-                <th className="text-right px-3 py-2 font-semibold w-28">Std Rate ($/h)</th>
-                <th className="text-left px-3 py-2 font-semibold w-36">Group</th>
-                <th className="text-right px-3 py-2 font-semibold w-20">Action</th>
+                {showInitials && <th className="text-left px-3 py-2 font-semibold w-24">Initials</th>}
+                {showType && <th className="text-left px-3 py-2 font-semibold w-28">Type</th>}
+                {showMaxUnits && <th className="text-right px-3 py-2 font-semibold w-28">Max Units</th>}
+                {showStdRate && <th className="text-right px-3 py-2 font-semibold w-28">Std Rate ($/h)</th>}
+                {showGroup && <th className="text-left px-3 py-2 font-semibold w-36">Group</th>}
+                {showAction && <th className="text-right px-3 py-2 font-semibold w-20">Action</th>}
               </tr>
             </thead>
             <tbody>
@@ -173,50 +204,58 @@ export function OtherViews({
                       className="w-full bg-transparent focus:outline-none"
                     />
                   </td>
-                  <td className="px-3 py-2 font-mono">{res.initials}</td>
-                  <td className="px-3 py-2">
-                    <select
-                      value={res.type}
-                      onChange={(e) => onEditResource(res.id, { type: e.target.value as ResourceItem['type'] })}
-                      className="bg-transparent border rounded px-1.5 py-0.5 text-xs"
-                      style={{ borderColor: tokens.border }}
-                    >
-                      <option value="work">Work</option>
-                      <option value="material">Material</option>
-                      <option value="cost">Cost</option>
-                    </select>
-                  </td>
-                  <td className="px-3 py-2 text-right font-mono tabular-nums">
-                    <input
-                      type="number"
-                      step={10}
-                      min={10}
-                      value={Math.round(res.maxUnits * 100)}
-                      onChange={(e) => onEditResource(res.id, { maxUnits: Math.max(0.1, Number(e.target.value) / 100) })}
-                      className="w-16 text-right bg-transparent focus:outline-none"
-                    />
-                    %
-                  </td>
-                  <td className="px-3 py-2 text-right font-mono tabular-nums">
-                    <input
-                      type="number"
-                      step={5}
-                      min={0}
-                      value={res.standardRate}
-                      onChange={(e) => onEditResource(res.id, { standardRate: Math.max(0, Number(e.target.value)) })}
-                      className="w-16 text-right bg-transparent focus:outline-none"
-                    />
-                  </td>
-                  <td className="px-3 py-2">{res.group}</td>
-                  <td className="px-3 py-2 text-right">
-                    <button
-                      type="button"
-                      onClick={() => onDeleteResource(res.id)}
-                      className="text-red-600 hover:underline cursor-pointer"
-                    >
-                      Delete
-                    </button>
-                  </td>
+                  {showInitials && <td className="px-3 py-2 font-mono">{res.initials}</td>}
+                  {showType && (
+                    <td className="px-3 py-2">
+                      <select
+                        value={res.type}
+                        onChange={(e) => onEditResource(res.id, { type: e.target.value as ResourceItem['type'] })}
+                        className="bg-transparent border rounded px-1.5 py-0.5 text-xs"
+                        style={{ borderColor: tokens.border }}
+                      >
+                        <option value="work">Work</option>
+                        <option value="material">Material</option>
+                        <option value="cost">Cost</option>
+                      </select>
+                    </td>
+                  )}
+                  {showMaxUnits && (
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">
+                      <input
+                        type="number"
+                        step={10}
+                        min={10}
+                        value={Math.round(res.maxUnits * 100)}
+                        onChange={(e) => onEditResource(res.id, { maxUnits: Math.max(0.1, Number(e.target.value) / 100) })}
+                        className="w-16 text-right bg-transparent focus:outline-none"
+                      />
+                      %
+                    </td>
+                  )}
+                  {showStdRate && (
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">
+                      <input
+                        type="number"
+                        step={5}
+                        min={0}
+                        value={res.standardRate}
+                        onChange={(e) => onEditResource(res.id, { standardRate: Math.max(0, Number(e.target.value)) })}
+                        className="w-16 text-right bg-transparent focus:outline-none"
+                      />
+                    </td>
+                  )}
+                  {showGroup && <td className="px-3 py-2">{res.group}</td>}
+                  {showAction && (
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onDeleteResource(res.id)}
+                        className="text-red-600 hover:underline cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -227,102 +266,35 @@ export function OtherViews({
   }
 
   if (view === 'task_usage' || view === 'resource_usage') {
-    const daysCount = Math.max(12, Math.ceil(Math.max(...project.tasks.map((t) => t.earlyFinishDay))));
-    const isTaskView = view === 'task_usage';
-
     return (
-      <div className="flex-1 overflow-auto p-5 space-y-4" style={{ background: tokens.windowBg, color: tokens.text }}>
-        <div>
-          <h2 className="text-base font-semibold">{isTaskView ? 'Task Usage Matrix' : 'Resource Usage Matrix'}</h2>
-          <p className="text-xs" style={{ color: tokens.muted }}>
-            Timephased daily hours (highlighted cells indicate overallocations above max units).
-          </p>
-        </div>
-
-        <div className="rounded-md border overflow-auto" style={{ background: tokens.surface, borderColor: tokens.border }}>
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr style={{ background: tokens.surfaceAlt, color: tokens.muted }}>
-                <th className="text-left px-3 py-2 font-semibold sticky left-0 min-w-[200px]" style={{ background: tokens.surfaceAlt }}>
-                  {isTaskView ? 'Task' : 'Resource'}
-                </th>
-                <th className="text-right px-3 py-2 font-semibold w-20">Work</th>
-                {Array.from({ length: daysCount }).map((_, d) => (
-                  <th key={d} className="text-center px-2 py-2 font-mono text-[10px] w-12">
-                    D{d + 1}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {isTaskView
-                ? project.tasks
-                    .filter((t) => !t.summary && !t.milestone)
-                    .map((t, idx) => (
-                      <tr key={t.id} style={{ background: idx % 2 === 1 ? tokens.surfaceAlt : tokens.surface }}>
-                        <td className="px-3 py-2 font-medium sticky left-0" style={{ background: idx % 2 === 1 ? tokens.surfaceAlt : tokens.surface }}>
-                          {t.wbs} {t.name}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">{t.workHours}h</td>
-                        {Array.from({ length: daysCount }).map((_, d) => {
-                          const active = d >= Math.floor(t.earlyStartDay) && d < Math.ceil(t.earlyFinishDay);
-                          const hrs = active && t.durationDays > 0 ? Math.round((t.workHours / t.durationDays) * 10) / 10 : 0;
-                          return (
-                            <td key={d} className="text-center px-2 py-2 font-mono text-[11px] tabular-nums" style={{ color: hrs ? tokens.text : tokens.muted }}>
-                              {hrs > 0 ? `${hrs}` : '·'}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))
-                : project.resources
-                    .filter((r) => r.type === 'work')
-                    .map((r, idx) => {
-                      const dayTotals = Array.from({ length: daysCount }).map((_, d) => {
-                        return project.assignments
-                          .filter((a) => a.resourceId === r.id)
-                          .reduce((sum, a) => {
-                            const task = project.tasks.find((t) => t.id === a.taskId);
-                            if (!task || task.summary || task.milestone) return sum;
-                            if (d >= Math.floor(task.earlyStartDay) && d < Math.ceil(task.earlyFinishDay)) {
-                              return sum + a.units * 8;
-                            }
-                            return sum;
-                          }, 0);
-                      });
-                      const totalHrs = dayTotals.reduce((s, h) => s + h, 0);
-                      return (
-                        <tr key={r.id} style={{ background: idx % 2 === 1 ? tokens.surfaceAlt : tokens.surface }}>
-                          <td className="px-3 py-2 font-medium sticky left-0" style={{ background: idx % 2 === 1 ? tokens.surfaceAlt : tokens.surface }}>
-                            {r.name}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono tabular-nums">{totalHrs}h</td>
-                          {dayTotals.map((hrs, d) => {
-                            const over = hrs > r.maxUnits * 8 + 0.01;
-                            return (
-                              <td
-                                key={d}
-                                className="text-center px-2 py-2 font-mono text-[11px] tabular-nums font-medium"
-                                style={{
-                                  color: over ? tokens.critical : hrs > 0 ? tokens.text : tokens.muted,
-                                  background: over ? 'rgba(197, 15, 31, 0.12)' : 'transparent',
-                                }}
-                              >
-                                {hrs > 0 ? `${hrs}` : '·'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      );
-                    })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <UsageGridView
+        mode={view === 'resource_usage' ? 'resource' : 'task'}
+        project={project}
+        hoursPerDay={hoursPerDay}
+        workingWeekdays={workingWeekdays}
+        tokens={tokens}
+        timescale={usageTimescale}
+        dateFormats={usageDateFormats}
+        leftColWidths={usageLeftColWidths}
+        hiddenLeftCols={tableHiddenColumns?.[view] ?? []}
+        expandSignal={usageExpandSignal}
+        onTimescaleChange={onUsageTimescaleChange}
+        onDateFormatChange={onUsageDateFormatChange}
+        onLeftColWidthsChange={onUsageLeftColWidthsChange}
+        onSelectTask={onSelectTaskForGantt}
+        onNotify={onNotify}
+      />
     );
   }
 
   if (view === 'wbs') {
+    const hidden = new Set(tableHiddenColumns?.wbs ?? []);
+    const showWbs = !hidden.has('wbs');
+    const showDuration = !hidden.has('duration');
+    const showWork = !hidden.has('work');
+    const showProgress = !hidden.has('progress');
+    const showSlack = !hidden.has('slack');
+    const showCritical = !hidden.has('critical');
     return (
       <div className="flex-1 overflow-auto p-5 space-y-4" style={{ background: tokens.windowBg, color: tokens.text }}>
         <div>
@@ -336,13 +308,13 @@ export function OtherViews({
           <table className="w-full text-xs border-collapse">
             <thead>
               <tr style={{ background: tokens.surfaceAlt, color: tokens.muted }}>
-                <th className="text-left px-3 py-2 font-semibold w-24">WBS</th>
+                {showWbs && <th className="text-left px-3 py-2 font-semibold w-24">WBS</th>}
                 <th className="text-left px-3 py-2 font-semibold">Task</th>
-                <th className="text-right px-3 py-2 font-semibold w-28">Duration</th>
-                <th className="text-right px-3 py-2 font-semibold w-28">Work</th>
-                <th className="text-right px-3 py-2 font-semibold w-24">Progress</th>
-                <th className="text-right px-3 py-2 font-semibold w-24">Slack</th>
-                <th className="text-left px-3 py-2 font-semibold w-24">Critical</th>
+                {showDuration && <th className="text-right px-3 py-2 font-semibold w-28">Duration</th>}
+                {showWork && <th className="text-right px-3 py-2 font-semibold w-28">Work</th>}
+                {showProgress && <th className="text-right px-3 py-2 font-semibold w-24">Progress</th>}
+                {showSlack && <th className="text-right px-3 py-2 font-semibold w-24">Slack</th>}
+                {showCritical && <th className="text-left px-3 py-2 font-semibold w-24">Critical</th>}
               </tr>
             </thead>
             <tbody>
@@ -356,17 +328,19 @@ export function OtherViews({
                     fontWeight: t.summary ? 700 : 400,
                   }}
                 >
-                  <td className="px-3 py-2 font-mono tabular-nums">{t.wbs}</td>
+                  {showWbs && <td className="px-3 py-2 font-mono tabular-nums">{t.wbs}</td>}
                   <td className="px-3 py-2" style={{ paddingLeft: 12 + t.outlineLevel * 20 }}>
                     {t.name}
                   </td>
-                  <td className="px-3 py-2 text-right font-mono tabular-nums">{t.durationDays}d</td>
-                  <td className="px-3 py-2 text-right font-mono tabular-nums">{t.workHours}h</td>
-                  <td className="px-3 py-2 text-right font-mono tabular-nums">{t.percentComplete}%</td>
-                  <td className="px-3 py-2 text-right font-mono tabular-nums">{t.totalSlackDays}d</td>
-                  <td className="px-3 py-2" style={{ color: t.critical ? tokens.critical : tokens.muted }}>
-                    {t.critical ? 'Critical' : 'Float'}
-                  </td>
+                  {showDuration && <td className="px-3 py-2 text-right font-mono tabular-nums">{t.durationDays}d</td>}
+                  {showWork && <td className="px-3 py-2 text-right font-mono tabular-nums">{t.workHours}h</td>}
+                  {showProgress && <td className="px-3 py-2 text-right font-mono tabular-nums">{t.percentComplete}%</td>}
+                  {showSlack && <td className="px-3 py-2 text-right font-mono tabular-nums">{t.totalSlackDays}d</td>}
+                  {showCritical && (
+                    <td className="px-3 py-2" style={{ color: t.critical ? tokens.critical : tokens.muted }}>
+                      {t.critical ? 'Critical' : 'Float'}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
