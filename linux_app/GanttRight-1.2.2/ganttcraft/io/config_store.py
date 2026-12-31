@@ -215,6 +215,8 @@ class AppConfig:
     resource_col_order: List[str] = field(default_factory=lambda: list(DEFAULT_RESOURCE_COL_ORDER))
     task_col_widths: Dict[str, int] = field(default_factory=dict)
     resource_col_widths: Dict[str, int] = field(default_factory=dict)
+    gantt_split_sizes: List[int] = field(default_factory=lambda: [460, 740])
+    usage_split_sizes: List[int] = field(default_factory=lambda: [520, 740])
     autosave_enabled: bool = True
     autosave_interval_minutes: int = 1
     autosave_keep_backups: int = 5
@@ -660,6 +662,18 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
                     res_widths[str(k)] = max(44, min(600, int(v)))
                 except (ValueError, TypeError):
                     pass
+        raw_gs = raw.get("gantt_split_sizes")
+        gantt_split = (
+            [max(180, int(raw_gs[0])), max(200, int(raw_gs[1]))]
+            if isinstance(raw_gs, list) and len(raw_gs) == 2
+            else [460, 740]
+        )
+        raw_us = raw.get("usage_split_sizes")
+        usage_split = (
+            [max(180, int(raw_us[0])), max(200, int(raw_us[1]))]
+            if isinstance(raw_us, list) and len(raw_us) == 2
+            else [520, 740]
+        )
         return AppConfig(
             theme=raw.get("theme", "light"),
             accent_color=raw.get("accent_color", "#0F6CBD"),
@@ -679,6 +693,8 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             resource_col_order=res_order,
             task_col_widths=task_widths,
             resource_col_widths=res_widths,
+            gantt_split_sizes=gantt_split,
+            usage_split_sizes=usage_split,
             autosave_enabled=bool(raw.get("autosave_enabled", True)),
             autosave_interval_minutes=max(1, min(60, int(raw.get("autosave_interval_minutes", 1)))),
             autosave_keep_backups=max(1, min(30, int(raw.get("autosave_keep_backups", 5)))),

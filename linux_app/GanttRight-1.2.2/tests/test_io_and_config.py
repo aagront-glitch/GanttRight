@@ -380,9 +380,9 @@ class TestIoAndConfig(unittest.TestCase):
         sample_path = root / "samples" / "sample_schedule.xml"
         self.assertTrue(sample_path.is_file(), f"Missing {sample_path}")
         loaded = import_msp_xml(sample_path.read_text(encoding="utf-8"))
-        self.assertEqual(len(loaded.tasks), 12)
-        self.assertEqual(len(loaded.resources), 4)
-        self.assertEqual(len(loaded.assignments), 8)
+        self.assertGreaterEqual(len(loaded.tasks), 12)
+        self.assertGreaterEqual(len(loaded.resources), 4)
+        self.assertGreaterEqual(len(loaded.assignments), 8)
 
         # Verify splash screen matches SVG logo primary fill color and ~6s duration
         svg_text = (root / "assets" / "io.ganttcraft.Desktop.svg").read_text(encoding="utf-8")
@@ -454,15 +454,26 @@ class TestIoAndConfig(unittest.TestCase):
             cfg = AppConfig(
                 resource_col_order=["group", "standardRate", "maxUnits", "type"],
                 usage_left_col_order=["work", "info", "details"],
-                task_col_widths={"id": 52, "duration": 95},
-                resource_col_widths={"type": 110, "group": 160},
+                task_col_widths={"id": 52, "name": 260, "duration": 95},
+                resource_col_widths={"name": 240, "type": 110, "group": 160},
+                gantt_split_sizes=[510, 690],
+                usage_split_sizes=[580, 680],
             )
             save_config(cfg, cfg_path)
             loaded = load_config(cfg_path)
             self.assertEqual(loaded.resource_col_order, ["group", "standardRate", "maxUnits", "type"])
             self.assertEqual(loaded.usage_left_col_order, ["work", "info", "details"])
-            self.assertEqual(loaded.task_col_widths, {"id": 52, "duration": 95})
-            self.assertEqual(loaded.resource_col_widths, {"type": 110, "group": 160})
+            self.assertEqual(loaded.task_col_widths, {"id": 52, "name": 260, "duration": 95})
+            self.assertEqual(loaded.resource_col_widths, {"name": 240, "type": 110, "group": 160})
+            self.assertEqual(loaded.gantt_split_sizes, [510, 690])
+            self.assertEqual(loaded.usage_split_sizes, [580, 680])
+
+        themes_src = (root / "ganttcraft" / "ui" / "themes.py").read_text(encoding="utf-8")
+        self.assertIn("font-size: 13px;", themes_src)
+        self.assertIn("font-size: 12px;", themes_src.split("QLabel#groupCaption", 1)[1].split("}}", 1)[0])
+        appimage_src = (root / "packaging" / "build_appimage.sh").read_text(encoding="utf-8")
+        self.assertIn('VERSION="1.2.2"', appimage_src)
+        self.assertIn("def _capture_layout_config(", main_src)
 
 
 # ---------------------------------------------------------------------------

@@ -208,7 +208,7 @@ class FluentRibbon(QFrame):
 
         self.tab_strip = QFrame()
         self.tab_strip.setObjectName("tabStrip")
-        self.tab_strip.setFixedHeight(32)
+        self.tab_strip.setFixedHeight(36)
         self.tab_layout = QHBoxLayout(self.tab_strip)
         self.tab_layout.setContentsMargins(8, 2, 10, 0)
         self.tab_layout.setSpacing(2)
@@ -216,9 +216,9 @@ class FluentRibbon(QFrame):
 
         self.body = QWidget()
         self.body.setObjectName("ribbonBody")
-        self.body.setFixedHeight(90)
+        self.body.setFixedHeight(104)
         self.body_layout = QHBoxLayout(self.body)
-        self.body_layout.setContentsMargins(8, 4, 8, 2)
+        self.body_layout.setContentsMargins(8, 4, 8, 3)
         self.body_layout.setSpacing(0)
         root.addWidget(self.body)
 
@@ -378,10 +378,10 @@ class FluentRibbon(QFrame):
             form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
             lbl_by = QLabel("View by:")
-            lbl_by.setStyleSheet("background: transparent; font-size: 11px;")
+            lbl_by.setStyleSheet("background: transparent; font-size: 13px;")
             scale_combo = QComboBox()
-            scale_combo.setMinimumWidth(128)
-            scale_combo.setFixedHeight(23)
+            scale_combo.setMinimumWidth(134)
+            scale_combo.setFixedHeight(26)
             scale_combo.addItem("Days", TimeScale.DAY.value)
             scale_combo.addItem("Weeks", TimeScale.WEEK.value)
             scale_combo.addItem("Months", TimeScale.MONTH.value)
@@ -398,10 +398,10 @@ class FluentRibbon(QFrame):
             form.addRow(lbl_by, scale_combo)
 
             lbl_fmt = QLabel("Date format:")
-            lbl_fmt.setStyleSheet("background: transparent; font-size: 11px;")
+            lbl_fmt.setStyleSheet("background: transparent; font-size: 13px;")
             fmt_combo = QComboBox()
-            fmt_combo.setMinimumWidth(128)
-            fmt_combo.setFixedHeight(23)
+            fmt_combo.setMinimumWidth(134)
+            fmt_combo.setFixedHeight(26)
             active_ts = TimeScale(self._usage_timescale)
             for key, label in date_format_options(active_ts):
                 fmt_combo.addItem(label, key)
@@ -452,7 +452,7 @@ class FluentRibbon(QFrame):
                 btn.setIcon(make_icon(cmd_id, icon_clr, 16))
                 btn.setIconSize(QSize(14, 14))
                 btn.setText(COMMAND_LABELS.get(cmd_id, cmd_id))
-                btn.setFixedHeight(21)
+                btn.setFixedHeight(24)
                 btn.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Fixed)
             btn.setToolTip(COMMAND_LABELS.get(cmd_id, cmd_id))
             if cmd_id == "table_columns" and not self._table_columns_enabled:

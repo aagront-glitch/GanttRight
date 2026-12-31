@@ -129,7 +129,7 @@ def build_qss(theme: str) -> str:
     QLabel#qatTitle {{
         background: transparent;
         color: {p.tab_strip_fg};
-        font-size: 12px;
+        font-size: 13px;
         font-weight: 600;
     }}
     QToolButton#qatBtn {{
@@ -160,8 +160,8 @@ def build_qss(theme: str) -> str:
         background: transparent;
         color: {p.tab_strip_fg};
         border: none;
-        padding: 6px 13px 5px 13px;
-        font-size: 12px;
+        padding: 6px 14px 5px 14px;
+        font-size: 13px;
         font-weight: 500;
         border-bottom: 2px solid transparent;
     }}
@@ -179,6 +179,7 @@ def build_qss(theme: str) -> str:
         border-radius: 4px;
         padding: 4px 15px;
         margin: 2px 6px 3px 6px;
+        font-size: 13px;
         font-weight: 600;
     }}
     QPushButton#fileTabBtn:hover {{
@@ -189,8 +190,8 @@ def build_qss(theme: str) -> str:
         color: {p.text};
         border: 1px solid transparent;
         border-radius: 4px;
-        padding: 3px 6px;
-        font-size: 11px;
+        padding: 3px 7px;
+        font-size: 13px;
     }}
     QToolButton#ribbonBtn:hover {{
         background-color: {p.hover};
@@ -216,7 +217,7 @@ def build_qss(theme: str) -> str:
     QLabel#groupCaption {{
         background: transparent;
         color: {p.muted};
-        font-size: 10px;
+        font-size: 12px;
     }}
     QFrame#groupSeparator {{
         background-color: {p.border};

@@ -200,7 +200,8 @@ class MainWindow(QMainWindow):
         self.gantt_scroll.setWidget(self.gantt_chart)
         self.gantt_scroll.setWidgetResizable(True)
         self.gantt_split.addWidget(self.gantt_scroll)
-        self.gantt_split.setSizes([460, 740])
+        self.gantt_split.setSizes(list(self.config.gantt_split_sizes))
+        self.gantt_split.splitterMoved.connect(self._on_gantt_splitter_moved)
 
         # Keep Task Table and Gantt rows locked vertically while scrolling
         self.task_table.verticalScrollBar().valueChanged.connect(self._sync_table_to_gantt)
@@ -228,7 +229,7 @@ class MainWindow(QMainWindow):
         self.resource_table.setAlternatingRowColors(True)
         self.resource_table.setFrameShape(QFrame.Shape.NoFrame)
         self.resource_table.verticalHeader().setVisible(False)
-        self.resource_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.resource_table.horizontalHeader().setStretchLastSection(False)
         self.resource_table.horizontalHeader().setSectionsMovable(True)
         self._moving_res_cols = False
         self._resizing_res_cols = False
@@ -293,6 +294,10 @@ class MainWindow(QMainWindow):
         self.task_usage_widget.left_col_order_changed.connect(self._on_usage_left_order_changed)
         self.task_usage_widget.detail_rows_changed.connect(self._on_usage_detail_rows_changed)
         self.task_usage_widget.bucket_work_edited.connect(self._on_usage_bucket_work_edited)
+        self.resource_usage_widget.splitter.setSizes(list(self.config.usage_split_sizes))
+        self.task_usage_widget.splitter.setSizes(list(self.config.usage_split_sizes))
+        self.resource_usage_widget.splitter.splitterMoved.connect(self._on_usage_splitter_moved)
+        self.task_usage_widget.splitter.splitterMoved.connect(self._on_usage_splitter_moved)
         self.views_stack.addWidget(self.task_usage_widget)
         self._apply_table_hidden_columns()
 
@@ -609,13 +614,76 @@ class MainWindow(QMainWindow):
         finally:
             self._pinning_hdr = False
 
+    _DEFAULT_TASK_COL_WIDTHS = {
+        "id": 44,
+        "wbs": 60,
+        "name": 220,
+        "duration": 72,
+        "percent": 56,
+        "predecessors": 92,
+        "start": 80,
+        "finish": 80,
+        "slack": 64,
+        "priority": 64,
+        "resources": 110,
+        "constraint": 130,
+    }
+    _DEFAULT_RES_COL_WIDTHS = {
+        "name": 200,
+        "type": 95,
+        "maxUnits": 90,
+        "standardRate": 100,
+        "group": 130,
+    }
+
+    def _on_gantt_splitter_moved(self, _pos: int, _index: int) -> None:
+        sizes = self.gantt_split.sizes()
+        if len(sizes) == 2 and sizes[0] > 0 and sizes[1] > 0:
+            self.config.gantt_split_sizes = [int(sizes[0]), int(sizes[1])]
+            save_config(self.config)
+
+    def _on_usage_splitter_moved(self, _pos: int, _index: int) -> None:
+        active = self._active_usage_widget()
+        if active is None:
+            return
+        sizes = active.splitter.sizes()
+        if len(sizes) == 2 and sizes[0] > 0 and sizes[1] > 0:
+            cleaned = [int(sizes[0]), int(sizes[1])]
+            self.config.usage_split_sizes = cleaned
+            self.resource_usage_widget.splitter.setSizes(cleaned)
+            self.task_usage_widget.splitter.setSizes(cleaned)
+            save_config(self.config)
+
+    def _capture_layout_config(self) -> None:
+        cols = self._active_columns()
+        for ci, cid in enumerate(cols):
+            w = self.task_table.columnWidth(ci)
+            if w > 0:
+                self.config.task_col_widths[cid] = max(36, min(600, int(w)))
+        res_cols = self._active_resource_columns()
+        for ci, cid in enumerate(res_cols):
+            if not self.resource_table.isColumnHidden(ci):
+                w = self.resource_table.columnWidth(ci)
+                if w > 0:
+                    self.config.resource_col_widths[cid] = max(44, min(600, int(w)))
+        gs = self.gantt_split.sizes()
+        if len(gs) == 2 and gs[0] > 0 and gs[1] > 0:
+            self.config.gantt_split_sizes = [int(gs[0]), int(gs[1])]
+        active_usage = self._active_usage_widget() or self.resource_usage_widget
+        uw = [active_usage.tree.columnWidth(c) for c in range(5)]
+        if all(w > 0 for w in uw):
+            self.config.usage_left_col_widths_5 = [max(44, min(600, int(w))) for w in uw]
+        us = active_usage.splitter.sizes()
+        if len(us) == 2 and us[0] > 0 and us[1] > 0:
+            self.config.usage_split_sizes = [int(us[0]), int(us[1])]
+
     def _on_task_column_resized(self, logical_index: int, _old_size: int, new_size: int) -> None:
         if getattr(self, "_resizing_task_cols", False) or getattr(self, "_updating_table", False):
             return
         cols = self._active_columns()
         if 0 <= logical_index < len(cols):
             cid = cols[logical_index]
-            if cid != "name":
+            if new_size > 0:
                 self.config.task_col_widths[cid] = max(36, min(600, int(new_size)))
                 save_config(self.config)
 
@@ -652,7 +720,7 @@ class MainWindow(QMainWindow):
         cols = self._active_resource_columns()
         if 0 <= logical_index < len(cols):
             cid = cols[logical_index]
-            if cid != "name":
+            if new_size > 0:
                 self.config.resource_col_widths[cid] = max(44, min(600, int(new_size)))
                 save_config(self.config)
 
@@ -724,15 +792,13 @@ class MainWindow(QMainWindow):
         self.task_table.setColumnCount(len(cols))
         self.task_table.setHorizontalHeaderLabels(headers)
         hdr = self.task_table.horizontalHeader()
+        hdr.setStretchLastSection(False)
         self._resizing_task_cols = True
         try:
             for ci, cid in enumerate(cols):
-                hdr.setSectionResizeMode(
-                    ci,
-                    QHeaderView.ResizeMode.Stretch if cid == "name" else QHeaderView.ResizeMode.Interactive,
-                )
-                if cid != "name" and cid in self.config.task_col_widths:
-                    self.task_table.setColumnWidth(ci, self.config.task_col_widths[cid])
+                hdr.setSectionResizeMode(ci, QHeaderView.ResizeMode.Interactive)
+                w = self.config.task_col_widths.get(cid, self._DEFAULT_TASK_COL_WIDTHS.get(cid, 84))
+                self.task_table.setColumnWidth(ci, max(36, min(600, int(w))))
         finally:
             self._resizing_task_cols = False
 
@@ -834,13 +900,11 @@ class MainWindow(QMainWindow):
             self.resource_table.setColumnCount(len(res_cols))
             self.resource_table.setHorizontalHeaderLabels([res_labels[c] for c in res_cols])
             rhdr = self.resource_table.horizontalHeader()
+            rhdr.setStretchLastSection(False)
             for ci, cid in enumerate(res_cols):
-                rhdr.setSectionResizeMode(
-                    ci,
-                    QHeaderView.ResizeMode.Stretch if cid == "name" else QHeaderView.ResizeMode.Interactive,
-                )
-                if cid != "name" and cid in self.config.resource_col_widths:
-                    self.resource_table.setColumnWidth(ci, self.config.resource_col_widths[cid])
+                rhdr.setSectionResizeMode(ci, QHeaderView.ResizeMode.Interactive)
+                w = self.config.resource_col_widths.get(cid, self._DEFAULT_RES_COL_WIDTHS.get(cid, 100))
+                self.resource_table.setColumnWidth(ci, max(44, min(600, int(w))))
             self.resource_table.setRowCount(len(self.project.resources))
             for row, res in enumerate(self.project.resources):
                 res_vals = {
@@ -1517,6 +1581,8 @@ class MainWindow(QMainWindow):
         self.current_file = target
         self.last_saved_at = datetime.now()
         self._mark_clean()
+        self._capture_layout_config()
+        save_config(self.config)
         self._record_recent(target)
         self.backstage.update_save_info(
             self.project.title, self.current_file, self.last_saved_at, self.config.recent_files
@@ -1728,6 +1794,7 @@ class MainWindow(QMainWindow):
                     event.ignore()
                     return
         self.recovery.clear_session(remove_latest=False)
+        self._capture_layout_config()
         self.config.window_width = self.width()
         self.config.window_height = self.height()
         save_config(self.config)

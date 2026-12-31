@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_NAME="GanttRight"
 APP_ID="io.ganttcraft.Desktop"
-VERSION="1.2.1"
+VERSION="1.2.2"
 ARCH="$(uname -m)"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APPDIR="${ROOT_DIR}/build/${APP_NAME}.AppDir"
@@ -45,6 +45,7 @@ EOF
   --name "ganttcraft" \
   --hidden-import "PyQt6.QtPrintSupport" \
   --add-data "${ROOT_DIR}/assets:assets" \
+  --add-data "${ROOT_DIR}/samples:samples" \
   "${ENTRY_SCRIPT}"
 
 echo "4/5 Assembling AppDir with desktop entry, icon, and AppStream metainfo..."
