@@ -423,7 +423,7 @@ export function BackstageView({
                 {
                   title: `Linux Desktop App (amd64) — ${PRE_RELEASE_LINUX_BUILD.label}`,
                   desc: `Archived previous baseline (${preReleaseFiles.length} source files, no nested zip): ${PRE_RELEASE_LINUX_BUILD.zipFilename}`,
-                  cta: 'Download v1.1.0',
+                  cta: 'Download v1.2.3',
                   action: onExportLinuxPreReleaseZip,
                 },
                 {
@@ -478,7 +478,7 @@ export function BackstageView({
               <div>
                 <h1 className="text-xl font-bold">Linux PyQt6 Source Tree ({BASELINED_LINUX_RELEASE.label} — Baselined)</h1>
                 <p className="text-xs mt-0.5" style={{ color: tokens.muted }}>
-                  Latest baselined production release (`38/38` Python tests passing). Packaged cleanly without any nested `.zip` archive.
+                  Latest baselined production release (`46/46` Python tests passing, incl. headless CLI). Packaged cleanly without any nested `.zip` archive.
                 </p>
               </div>
               <button

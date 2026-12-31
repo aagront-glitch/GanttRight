@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.ganttcraft.Desktop</id>
+  <name>GanttRight</name>
+  <summary>Clean-room desktop project management and CPM scheduling for Linux</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      GanttRight is a self-contained Linux desktop project management application featuring a
+      Critical Path Method (CPM) scheduling engine, working-time calendars, resource leveling,
+      MS Project XML and MPX interoperability, and a customizable Fluent-style ribbon interface.
+    </p>
+  </description>
+  <categories>
+    <category>Office</category>
+    <category>ProjectManagement</category>
+  </categories>
+  <provides>
+    <binary>ganttcraft</binary>
+  </provides>
+  <releases>
+    <release version="1.3.0" date="2026-12-31">
+      <description><p>GanttRight 1.3 adds a full headless Linux CLI (`ganttright`) with zero PyQt6 startup overhead for scripting, CI checks, and terminal workflows: info, check (--strict, --json), critical, tasks (with filters), resources, usage (Day/Week/Month CSV/JSON), level (--clear, XML output), export (xml/csv/resources-csv/usage-csv/json), convert (.mpp/.mpx/.xml), and backends.</p></description>
+    </release>
+    <release version="1.2.3" date="2026-12-31">
+      <description><p>GanttRight 1.2.3 Production Release adds time-phased Resource Usage and Task Usage grids (Day/Week/Month, Hours/Units %, overallocation highlighting, CSV export), interactive Gantt bar edge-resizing with single-step undo, quiet 60-second auto-save and crash recovery, drag-and-drop column reordering with persistent column widths and splitter positions, Reset Columns to Default, larger compact Fluent Ribbon typography, and updated AppImage packaging.</p></description>
+    </release>
+    <release version="1.1.0" date="2026-12-30">
+      <description><p>GanttRight 1.1 adds native zero-Java MPP14+ .mpp import (plus optional MPXJ for Project 98–2007), spelled-out task constraints with Constraint Date enable/disable rules, tabbed Task Information (General, Predecessors table with 5–30 rows, and Resources rows with 3–30 rows), multi-level grouped undo for complex resource leveling runs, and a searchable interactive Help Center (F1).</p></description>
+    </release>
+    <release version="1.0.0" date="2026-12-29">
+      <description><p>Initial Linux release featuring a clean-room CPM engine, Fluent ribbon, 3D rounded Gantt bars, File Settings (bar styles, Task Table fonts/colors, working time, columns/units), 10-slot Save Baseline popup with timestamps, dedicated File Save Area, XML/MPX/CSV/PDF support, and AppImage packaging.</p></description>
+    </release>
+  </releases>
+</component>

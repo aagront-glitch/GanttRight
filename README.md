@@ -1,12 +1,27 @@
 # GanttRight™
 
-**Latest Baselined Release: GanttRight 1.2.3 (`v1.2.3`)** · *Previous baseline: GanttRight 1.1 (`v1.1.0`)* · *Next planned release: GanttRight 1.3*
+**Latest Baselined Release: GanttRight 1.3 (`v1.3.0`)** · *Previous baseline: GanttRight 1.2.3 (`v1.2.3`)* · *Future incremental releases: `1.3.1+`*
 
-GanttRight is a clean-room project management and CPM scheduling application delivered as both an **interactive web workbench** (React + TypeScript + Vite) and a **native Linux desktop application** (Python 3.10+ & PyQt6). It combines classic critical-path scheduling—WBS hierarchy, dependencies with lag/lead, working-time calendars, baselines, resource leveling, and Microsoft Project interoperability—with a customizable Fluent-style ribbon interface.
+GanttRight is a clean-room project management and CPM scheduling application delivered as an **interactive web workbench** (React + TypeScript + Vite) and a **native Linux desktop application** (Python 3.10+ & PyQt6), with **headless Linux CLI support** (`ganttright`) for specific scheduling, validation, reporting, leveling, and export/conversion commands. It combines classic critical-path scheduling—WBS hierarchy, dependencies with lag/lead, working-time calendars, baselines, resource leveling, and Microsoft Project interoperability—with a customizable Fluent-style ribbon interface.
 
 ---
 
-## What's New in GanttRight 1.2.3 (`v1.2.3` — Latest Production Release)
+## What's New in GanttRight 1.3 (`v1.3.0` — Latest Production Release)
+
+- **Headless Linux CLI Support (`ganttright` / `python -m ganttcraft`):** CLI mode is supported for the specific headless commands below (zero display server or PyQt6 import required; interactive editing, Gantt rendering, and layout customization remain in the GUI):
+  - `info <file> [--json]` — Project summary, schedule span, task/resource/milestone counts, critical path IDs, overallocations, and missed deadlines.
+  - `check <file> [--strict] [--json]` — Schedule validator detecting circular dependencies, dangling/self links, missed deadlines, overallocations, and zero-duration non-milestones (exit codes `0` pass, `1` issues, `2` error).
+  - `critical <file> [--units ...] [--json]` — Ordered critical path table.
+  - `tasks <file> [--critical|--milestones|--overdue|--incomplete|--summary-only|--search <text>|--limit <n>|--json]` — Task listing and filtering.
+  - `resources <file> [--overallocated] [--json]` — Resource workload & overallocation report.
+  - `usage <file> [--mode resource|task] [--scale day|week|month] [--overallocated] [--csv [out]] [--json]` — Time-phased usage reports.
+  - `level <file> [--clear] [-o out.xml|--in-place] [--json]` — Resource leveling or delay clearing from the command line.
+  - `export <file> --format xml|csv|resources-csv|usage-csv|json [-o out|-]` — Pipe-friendly exports to stdout or file.
+  - `convert <input> -o <output.{xml,csv,json}>` — Smart format conversion (including `.mpp` → `.xml`/`.csv`/`.json`).
+  - `backends [--json]` — Reports local `.mpp` import backend availability.
+  - Shorthand flags `--check`, `--info`, `--export-csv`, `--export-xml`, `--export-json`, and `--version` are also supported; running with no arguments or a bare file path launches the desktop GUI.
+
+### Carried Forward from GanttRight 1.2.3 (`v1.2.3`)
 
 - **Time-Phased Usage Grids (Resource Usage & Task Usage):** Expandable parent/assignment hierarchies, synchronized **Day / Week / Month** work-hours grids, integer working-minute calendar & contour math, **Hours / Units %** toggle, **Overallocated Only** filter, color legend, overallocation highlights with capacity tooltips, and direct CSV export.
 - **Interactive Gantt Bar Edge Resizing:** Drag the left or right edge of any leaf task bar with a live calendar-snapped preview tooltip, `Esc` to cancel, and single-step `Ctrl+Z` undo via the `CommandStack`.
@@ -44,14 +59,14 @@ GanttRight is a clean-room project management and CPM scheduling application del
 
 ---
 
-## Downloads (Latest Baselined Release: GanttRight 1.2.3)
+## Downloads (Latest Baselined Release: GanttRight 1.3)
 
-You can download **GanttRight 1.2.3 (`GanttRight-1.2.3-linux-amd64.zip`)** in either of two ways:
+You can download **GanttRight 1.3 (`GanttRight-1.3.0-linux-amd64.zip`)** in either of two ways:
 
-- **Direct GitHub Download:** [`linux_app/GanttRight-1.2.3/GanttRight-1.2.3-linux-amd64.zip`](linux_app/GanttRight-1.2.3/GanttRight-1.2.3-linux-amd64.zip)
-- **From the Web Workbench (`Export Linux App`):** Generates and downloads `GanttRight-1.2.3-linux-amd64.zip` strictly from the **latest baselined release** (`linux_app/GanttRight-1.2.3/`).
+- **Direct GitHub Download:** [`linux_app/GanttRight-1.3/GanttRight-1.3.0-linux-amd64.zip`](linux_app/GanttRight-1.3/GanttRight-1.3.0-linux-amd64.zip)
+- **From the Web Workbench (`Export Linux App`):** Generates and downloads `GanttRight-1.3.0-linux-amd64.zip` strictly from the **latest baselined release** (`linux_app/GanttRight-1.3/`).
 
-Previous baseline archives: [`linux_app/GanttRight-1.1/GanttRight-1.1.0-linux-amd64.zip`](linux_app/GanttRight-1.1/GanttRight-1.1.0-linux-amd64.zip) and [`linux_app/GanttRight-1.0/GanttRight-1.0.0-linux-amd64.zip`](linux_app/GanttRight-1.0/GanttRight-1.0.0-linux-amd64.zip).
+Previous baseline archives: [`linux_app/GanttRight-1.2.3/GanttRight-1.2.3-linux-amd64.zip`](linux_app/GanttRight-1.2.3/GanttRight-1.2.3-linux-amd64.zip), [`linux_app/GanttRight-1.1/GanttRight-1.1.0-linux-amd64.zip`](linux_app/GanttRight-1.1/GanttRight-1.1.0-linux-amd64.zip), and [`linux_app/GanttRight-1.0/GanttRight-1.0.0-linux-amd64.zip`](linux_app/GanttRight-1.0/GanttRight-1.0.0-linux-amd64.zip).
 
 All Linux release archives target **`amd64` (`x86_64`)** and exclude `.zip` files so neither GitHub nor in-app downloads ever contain a nested zip inside itself.
 
@@ -78,20 +93,22 @@ GanttRight/
 │   ├── components/ganttcraft/          # Ribbon, Gantt split view, Backstage, File Settings,
 │   │                                   #   Save Baseline, Help Center, Options, alternate views
 │   └── ganttcraft/                     # CPM scheduler, timephased.ts, recovery.ts, mppImport.ts,
-│                                       #   MSPDI XML/CSV export, linuxBundle.ts (pinned to GanttRight-1.2.3)
+│                                       #   MSPDI XML/CSV export, linuxBundle.ts (pinned to GanttRight-1.3)
 ├── linux_app/                          # Linux desktop releases (organized by version)
-│   ├── GanttRight-1.2.3/               # LATEST BASELINED PRODUCTION RELEASE (v1.2.3, Python + PyQt6)
-│   │   ├── ganttcraft/                 # core/, io/, ui/ (incl. usage_grid_widget.py, help_dialog.py)
-│   │   ├── packaging/                  # AppImage builder (v1.2.3), .desktop, AppStream XML
+│   ├── GanttRight-1.3/                 # LATEST BASELINED PRODUCTION RELEASE (v1.3.0, Desktop + CLI)
+│   │   ├── ganttcraft/                 # cli.py, core/, io/, ui/
+│   │   ├── ganttright                  # Executable headless CLI launcher script
+│   │   ├── packaging/                  # AppImage builder (v1.3.0), .desktop, AppStream XML
 │   │   ├── samples/                    # sample_schedule.xml (optional sample to open)
-│   │   ├── tests/                      # 38 unit & regression tests
-│   │   ├── run.sh                      # One-command virtualenv setup & launcher
-│   │   ├── README.md                   # Linux v1.2.3 documentation
-│   │   ├── README.txt                  # Plain-text copy of v1.2.3 README.md
-│   │   └── GanttRight-1.2.3-linux-amd64.zip  # Ready-to-download v1.2.3 archive (no nested zip)
+│   │   ├── tests/                      # 46 unit & regression tests (incl. test_cli.py)
+│   │   ├── run.sh                      # One-command virtualenv setup & GUI launcher
+│   │   ├── README.md                   # Linux v1.3.0 documentation
+│   │   ├── README.txt                  # Plain-text copy of v1.3.0 README.md
+│   │   └── GanttRight-1.3.0-linux-amd64.zip  # Ready-to-download v1.3.0 archive (no nested zip)
+│   ├── GanttRight-1.2.3/               # Previous baselined release (v1.2.3 — archived)
 │   ├── GanttRight-1.2.2/               # Archived pre-release (v1.2.2)
 │   ├── GanttRight-1.2.1/               # Archived pre-release (v1.2.1)
-│   ├── GanttRight-1.1/                 # Previous baselined release (v1.1.0 — archived)
+│   ├── GanttRight-1.1/                 # Earlier baselined release (v1.1.0 — archived)
 │   │   ├── ganttcraft/                 # core/, io/ (incl. mpp.py, mpp14.py), ui/ (incl. help_dialog.py)
 │   │   ├── packaging/                  # AppImage builder, .desktop, AppStream XML, release notes
 │   │   ├── tests/                      # 20 unit & regression tests (test_scheduler.py, test_io_and_config.py)
@@ -126,19 +143,21 @@ npm run build     # Production build into dist/
 
 ---
 
-## Running the Linux Desktop App (GanttRight 1.2.3)
+## Running the Linux Desktop App & CLI (GanttRight 1.3)
 
 ### Quick Start (Ubuntu / Debian)
 
 ```bash
-# One-time system libraries
+# One-time system libraries (GUI only; CLI runs with plain Python 3.10+)
 sudo apt install -y python3-venv python3-pip libxcb-cursor0 libgl1 libxkbcommon-x11-0
 
 # Optional for full Project 98–365 binary .mpp import:
 sudo apt install -y default-jre-headless
 
-cd linux_app/GanttRight-1.2.3
-chmod +x run.sh packaging/build_appimage.sh
+cd linux_app/GanttRight-1.3
+chmod +x run.sh ganttright packaging/build_appimage.sh
+./ganttright info samples/sample_schedule.xml
+./ganttright check samples/sample_schedule.xml
 ./run.sh
 ```
 
@@ -151,7 +170,7 @@ You can also open a project file directly:
 ### Manual Source Launch
 
 ```bash
-cd linux_app/GanttRight-1.2.3
+cd linux_app/GanttRight-1.3
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -161,33 +180,32 @@ python -m ganttcraft
 ### Running the Linux Test Suite
 
 ```bash
-cd linux_app/GanttRight-1.2.3
+cd linux_app/GanttRight-1.3
 python3 -m unittest discover -s tests -v
 ```
 
 ### Building a Standalone AppImage
 
 ```bash
-cd linux_app/GanttRight-1.2.3
+cd linux_app/GanttRight-1.3
 chmod +x packaging/build_appimage.sh
 ./packaging/build_appimage.sh
 ```
 
-The build script runs the test suite, packages a PyInstaller `--onedir` bundle, stages `build/GanttRight.AppDir`, automatically downloads `appimagetool` into `build/tools/` if not on `PATH`, and executes with `APPIMAGE_EXTRACT_AND_RUN=1` so packaging works without FUSE/`libfuse2`. Output: `GanttRight-1.2.3-<arch>.AppImage` alongside a `.sha256` checksum.
+The build script runs the test suite, packages a PyInstaller `--onedir` bundle, stages `build/GanttRight.AppDir`, automatically downloads `appimagetool` into `build/tools/` if not on `PATH`, and executes with `APPIMAGE_EXTRACT_AND_RUN=1` so packaging works without FUSE/`libfuse2`. Output: `GanttRight-1.3.0-<arch>.AppImage` alongside a `.sha256` checksum.
 
-> See [`linux_app/GanttRight-1.2.3/README.md`](linux_app/GanttRight-1.2.3/README.md) (or plain-text [`linux_app/GanttRight-1.2.3/README.txt`](linux_app/GanttRight-1.2.3/README.txt)) and [`linux_app/GanttRight-1.2.3/packaging/RELEASE_NOTES.md`](linux_app/GanttRight-1.2.3/packaging/RELEASE_NOTES.md) for Linux-specific details.
+> See [`linux_app/GanttRight-1.3/README.md`](linux_app/GanttRight-1.3/README.md) (or plain-text [`linux_app/GanttRight-1.3/README.txt`](linux_app/GanttRight-1.3/README.txt)) and [`linux_app/GanttRight-1.3/packaging/RELEASE_NOTES.md`](linux_app/GanttRight-1.3/packaging/RELEASE_NOTES.md) for Linux-specific details.
 
 ---
 
 ## Roadmap
 
-### GanttRight 1.2.3 *(Current Baselined Production Release)*
-- Time-phased **Resource Usage** & **Task Usage** grids, interactive **Gantt bar edge-resizing** with single-step undo, **auto-save & crash recovery**, **adjustable column order & persistent widths**, enlarged compact **Fluent Ribbon**, streamlined Help Center & Feedback links, and updated AppImage packaging.
+### GanttRight 1.3 *(Current Baselined Production Release)*
+- Full **headless Linux CLI** (`ganttright`), time-phased **Resource Usage** & **Task Usage** grids, interactive **Gantt bar edge-resizing** with single-step undo, **auto-save & crash recovery**, **adjustable column order & persistent widths**, enlarged compact **Fluent Ribbon**, streamlined Help Center & Feedback links, and updated AppImage packaging.
 
-### GanttRight 1.3 *(Post-Launch Linux Power-User Release)*
+### GanttRight 1.3.1+ *(Incremental Future Releases)*
 - **Custom columns and custom fields for tasks** and **crisp PNG / SVG Gantt export** for sharing timelines directly in Slack, email, wikis, and slide decks.
 - **Quick Task Search & Filter Bar (`Ctrl+F`)** and optional **baseline variance / “Slipped vs. Baseline” indicator & filter**.
-- **Headless CLI mode** (`ganttright --check`, `--export-csv`, `--export-svg`) for scripted schedule validation and snapshots in Linux/CI workflows.
 - **Native `.deb` packaging** with MIME type associations alongside the portable `amd64` AppImage.
 
 ### Explicitly Deprioritized / Out of Scope
@@ -200,5 +218,5 @@ The build script runs the test suite, packages a PyInstaller `--onedir` bundle, 
 
 - Contains no Microsoft code, icons, fonts, trademarks, cloud sign-in, OneDrive integration, or telemetry.
 - The scheduling engine is a **clean-room re-implementation** inspired by the documented behavior of [ProjectLibre](https://github.com/ProjectLibre/ProjectLibre).
-- Native desktop MPP14+ parsing (`linux_app/GanttRight-1.2.3/ganttcraft/io/mpp14.py`) adapts binary layout rules from `mpp-reader-js` (LGPL-3.0).
-- Desktop icons are procedurally generated with `QPainter` in `linux_app/GanttRight-1.2.3/ganttcraft/ui/icons.py`; web icons use `lucide-react`.
+- Native desktop MPP14+ parsing (`linux_app/GanttRight-1.3/ganttcraft/io/mpp14.py`) adapts binary layout rules from `mpp-reader-js` (LGPL-3.0).
+- Desktop icons are procedurally generated with `QPainter` in `linux_app/GanttRight-1.3/ganttcraft/ui/icons.py`; web icons use `lucide-react`.

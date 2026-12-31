@@ -705,7 +705,7 @@ export function HelpPanel({
               <div className="min-w-0">
                 <h2 className="text-sm font-bold leading-tight">GanttRight Interactive Help Center</h2>
                 <p className="text-[11px]" style={{ color: tokens.muted }}>
-                  v1.2.3 (baselined production release) · Press F1 anytime
+                  v1.3.0 (baselined production release · desktop + headless CLI) · Press F1 anytime
                 </p>
               </div>
               <div className="flex-1" />
@@ -1033,16 +1033,16 @@ export function HelpPanel({
                     <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: tokens.accent }}>
                       About This Release
                     </div>
-                    <h3 className="text-lg font-bold">GanttRight 1.2.3 (Production Release — Baselined)</h3>
+                    <h3 className="text-lg font-bold">GanttRight 1.3 (v1.3.0 — Production Release)</h3>
                     <p className="text-xs" style={{ color: tokens.muted }}>
-                      Previous baselined release: GanttRight 1.1 (v1.1.0)
+                      Previous baselined release: GanttRight 1.2.3 (v1.2.3)
                     </p>
                   </div>
 
                   <p className="text-sm leading-relaxed">
-                    GanttRight 1.2.3 is the baselined production release combining time-phased resource and task usage
-                    planning, direct Gantt bar editing, crash-safe recovery, customizable table layouts, and refined
-                    Fluent Ribbon typography and sizing.
+                    GanttRight 1.3 introduces a full <strong>headless Linux CLI</strong> (<code>ganttright</code> /{' '}
+                    <code>python -m ganttcraft</code>) alongside the desktop suite—built for Linux power users, SSH
+                    sessions, scripts, and CI pipelines with zero display server or PyQt6 startup overhead.
                   </p>
 
                   <div
@@ -1050,44 +1050,37 @@ export function HelpPanel({
                     style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
                   >
                     <div className="text-xs font-bold uppercase tracking-wide" style={{ color: tokens.muted }}>
-                      What Is New in 1.2.3 Over 1.1
+                      What Is New in 1.3.0
                     </div>
                     <ul className="space-y-1.5 text-xs leading-relaxed list-disc pl-5">
                       <li>
-                        <strong>Time-Phased Resource Usage &amp; Task Usage Grids:</strong> dedicated views with
-                        expandable parent/assignment hierarchies, synchronized Day / Week / Month timelines,
-                        calendar-aware integer-minute allocation math honoring contours and holidays, Hours / Units %
-                        toggle, Overallocated Only filter, color legend, overallocation highlighting, and CSV export.
+                        <strong>Full Headless Linux CLI (<code>ganttright</code>):</strong> <code>info</code>,{' '}
+                        <code>check</code> (cycles, dangling links, deadlines, overallocations,{' '}
+                        <code>--strict</code>, <code>--json</code>), <code>critical</code>, <code>tasks</code>{' '}
+                        (filters &amp; search), <code>resources</code>, <code>usage</code> (Day/Week/Month CSV/JSON),{' '}
+                        <code>level</code> (with <code>--clear</code> and XML save), <code>export</code> (
+                        <code>xml</code>, <code>csv</code>, <code>resources-csv</code>, <code>usage-csv</code>,{' '}
+                        <code>json</code>), <code>convert</code>, and <code>backends</code>.
                       </li>
                       <li>
-                        <strong>Interactive Gantt Bar Edge Resizing:</strong> grab the left or right edge of any leaf
-                        task bar with a live calendar-snapped preview tooltip, Esc to cancel, and single-step Ctrl+Z
-                        undo via the CommandStack.
+                        <strong>Seamless GUI / CLI Routing:</strong> launching with no arguments or a single project
+                        file path opens the desktop GUI; CLI subcommands and shorthand flags (<code>--check</code>,{' '}
+                        <code>--info</code>, <code>--export-*</code>, <code>--version</code>) run headlessly without
+                        importing PyQt6.
                       </li>
                       <li>
-                        <strong>Auto-Save &amp; Crash Recovery:</strong> quiet atomic recovery snapshots every 60
-                        seconds when unsaved changes exist (<code>~/.local/share/GanttRight/recovery/</code>),
-                        automatic cleanup on save/close, and Restore / Discard prompt on next launch.
-                      </li>
-                      <li>
-                        <strong>Adjustable Column Order &amp; Persistent Widths:</strong> drag-and-drop column
-                        reordering across Task, Resource Sheet, Resource Usage, and Task Usage views with pinned ID,
-                        toggleable WBS, and pinned Task Name / Resource Name, persistent column widths and splitter
-                        positions across sessions, and Reset Columns to Default per view.
-                      </li>
-                      <li>
-                        <strong>Refined Fluent Ribbon &amp; Packaging:</strong> larger readable ribbon fonts (13px
-                        buttons/tabs, 12px captions), compact left-packed groups without excess horizontal whitespace,
-                        streamlined 3-button Help tab, Narrative Help submenus, Feedback links, and updated AppImage
-                        packaging with bundled <code>samples/</code>.
+                        <strong>Carried from 1.2.3:</strong> Time-phased Resource Usage &amp; Task Usage grids,
+                        interactive Gantt bar edge-resizing with single-step undo, quiet 60-second auto-save &amp; crash
+                        recovery, adjustable column order &amp; persistent widths/splitters, enlarged compact Fluent
+                        Ribbon, and updated AppImage packaging.
                       </li>
                     </ul>
                   </div>
 
                   <p className="text-xs leading-relaxed" style={{ color: tokens.muted }}>
-                    <strong>Baseline status:</strong> GanttRight 1.2.3 (v1.2.3) is the current baselined production
-                    release and primary Linux download bundle. Previous archives (1.0, 1.1, 1.2.1, and 1.2.2) remain
-                    preserved.
+                    <strong>Baseline status:</strong> GanttRight 1.3 (v1.3.0) is the current baselined production
+                    release and primary Linux download bundle. Future updates will ship incrementally as{' '}
+                    <strong>1.3.1+</strong>. Previous archives (1.0, 1.1, 1.2.1, 1.2.2, and 1.2.3) remain preserved.
                   </p>
                 </div>
               ) : (
