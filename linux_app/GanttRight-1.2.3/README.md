@@ -1,4 +1,4 @@
-# GanttRight (v1.2.3 — Baselined Production Release)
+# GanttRight™ (v1.2.3 — Baselined Production Release)
 
 GanttRight is an original, clean-room desktop project management application for Linux built with **Python 3.10+** and **PyQt6**. It re-implements core CPM scheduling workflows (tasks, WBS hierarchy, dependencies with lag/lead, working-time calendars, resources, leveling, XML/MPX/CSV/PDF handling) behind a custom-built Fluent-style ribbon interface.
 

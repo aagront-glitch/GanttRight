@@ -1,4 +1,4 @@
-# GanttRight
+# GanttRight™
 
 **Latest Baselined Release: GanttRight 1.2.3 (`v1.2.3`)** · *Previous baseline: GanttRight 1.1 (`v1.1.0`)* · *Next planned release: GanttRight 1.3*
 
