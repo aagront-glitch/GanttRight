@@ -12,9 +12,20 @@ import { GanttSplitView } from './components/ganttcraft/GanttSplitView';
 import { HelpPanel, type HelpSectionId } from './components/ganttcraft/HelpPanel';
 import { OptionsModal } from './components/ganttcraft/OptionsModal';
 import { OtherViews } from './components/ganttcraft/OtherViews';
+import { CrashRecoveryModal, RecoverySnapshotsModal } from './components/ganttcraft/RecoveryModal';
 import { SaveBaselineModal } from './components/ganttcraft/SaveBaselineModal';
 import { TableColumnsModal, type SelectableColumnDef } from './components/ganttcraft/TableColumnsModal';
 import { TaskDetailsModal } from './components/ganttcraft/TaskDetailsModal';
+import {
+  clearRecoverySession,
+  deleteRecoverySnapshot,
+  detectUnrecoveredSession,
+  formatRecoveryTime,
+  formatShortClock,
+  listRecoverySnapshots,
+  saveRecoverySnapshot,
+  type RecoverySnapshot,
+} from './ganttcraft/recovery';
 import {
   BASELINED_LINUX_RELEASE,
   PRE_RELEASE_LINUX_BUILD,
@@ -257,6 +268,9 @@ function loadSettings(): AppSettings {
     usageLeftColWidths: [220, 72, 128],
     usageLeftColWidths5: [74, 210, 82, 72, 128],
     usageDetailRows: [...DEFAULT_USAGE_DETAIL_ROWS],
+    autoSaveEnabled: true,
+    autoSaveIntervalMinutes: 2,
+    autoSaveKeepBackups: 5,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -351,10 +365,20 @@ export default function App() {
   const [clipboardTask, setClipboardTask] = useState<TaskItem | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [usageExpandSignal, setUsageExpandSignal] = useState<{ kind: 'expand' | 'collapse'; seq: number } | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string | null>(null);
+  const [pendingRecovery, setPendingRecovery] = useState<RecoverySnapshot | null>(null);
+  const [recoveryBrowserOpen, setRecoveryBrowserOpen] = useState(false);
+  const [recoverySnapshots, setRecoverySnapshots] = useState<RecoverySnapshot[]>(() => listRecoverySnapshots());
 
   const undoStack = useRef<ReversibleCommand[]>([]);
   const redoStack = useRef<ReversibleCommand[]>([]);
   const [, bumpHistory] = useState(0);
+  const didMountProjectRef = useRef(false);
+  const skipNextDirtyMarkRef = useRef(false);
+  const latestProjectRef = useRef(project);
+  const isDirtyRef = useRef(isDirty);
+  const settingsRef = useRef(settings);
 
   const tokens = THEME_TOKENS[settings.theme];
   const scheduled = useMemo(
@@ -369,6 +393,81 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [settings]);
+
+  useEffect(() => {
+    latestProjectRef.current = scheduled.project;
+  }, [scheduled.project]);
+
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  // Detect any unrecovered dirty session from a previous crash/reload on startup
+  useEffect(() => {
+    const candidate = detectUnrecoveredSession();
+    if (candidate) {
+      setRecoverySnapshots(listRecoverySnapshots());
+      setPendingRecovery(candidate);
+    }
+  }, []);
+
+  // Mark project dirty after user edits (skip initial mount and explicit Save/Open/New/Recover)
+  useEffect(() => {
+    if (!didMountProjectRef.current) {
+      didMountProjectRef.current = true;
+      return;
+    }
+    if (skipNextDirtyMarkRef.current) {
+      skipNextDirtyMarkRef.current = false;
+      return;
+    }
+    setIsDirty(true);
+  }, [project]);
+
+  // Background periodic Auto Save timer
+  const autoSaveEnabled = settings.autoSaveEnabled ?? true;
+  const autoSaveIntervalMin = Math.max(1, settings.autoSaveIntervalMinutes ?? 2);
+  const autoSaveKeepBackups = Math.max(1, settings.autoSaveKeepBackups ?? 5);
+
+  useEffect(() => {
+    if (!autoSaveEnabled) return;
+    const id = window.setInterval(() => {
+      if (!isDirtyRef.current) return;
+      const snap = saveRecoverySnapshot(latestProjectRef.current, autoSaveKeepBackups, 'autosave', true);
+      if (snap) {
+        setLastAutoSavedAt(snap.savedAt);
+        setRecoverySnapshots(listRecoverySnapshots());
+      }
+    }, autoSaveIntervalMin * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [autoSaveEnabled, autoSaveIntervalMin, autoSaveKeepBackups]);
+
+  // Flush an immediate recovery snapshot when tab is hidden or closing with unsaved changes
+  useEffect(() => {
+    const flushOnExit = () => {
+      const cfg = settingsRef.current;
+      if (!(cfg.autoSaveEnabled ?? true) || !isDirtyRef.current) return;
+      saveRecoverySnapshot(
+        latestProjectRef.current,
+        cfg.autoSaveKeepBackups ?? 5,
+        'tab_hide',
+        true
+      );
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushOnExit();
+    };
+    window.addEventListener('pagehide', flushOnExit);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('pagehide', flushOnExit);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, []);
 
   const notify = (message: string) => {
     setNotice(message);
@@ -845,6 +944,23 @@ export default function App() {
     notify(`Updated ${fieldLabel} to ${Math.round(newHours * 100) / 100}h`);
   };
 
+  const markClean = () => {
+    setIsDirty(false);
+    clearRecoverySession();
+  };
+
+  const handleRestoreRecoverySnapshot = (snap: RecoverySnapshot) => {
+    undoStack.current = [];
+    redoStack.current = [];
+    skipNextDirtyMarkRef.current = true;
+    setProject(scheduleProject(snap.project, settings.fileSettings.workingTime.hoursPerDay).project);
+    setSelectedTaskId(snap.project.tasks[0]?.id ?? null);
+    setIsDirty(true);
+    setPendingRecovery(null);
+    setRecoveryBrowserOpen(false);
+    notify(`Recovered '${snap.title}' from ${formatRecoveryTime(snap.savedAt)}`);
+  };
+
   const handleSaveLocal = (customTitle?: string) => {
     const title = customTitle?.trim() || project.title;
     const nextProject: ProjectData = { ...scheduled.project, title };
@@ -852,8 +968,10 @@ export default function App() {
     try {
       const payload: SavedProjectBundle = { savedAt, project: nextProject };
       localStorage.setItem(PROJECT_SAVE_KEY, JSON.stringify(payload));
+      skipNextDirtyMarkRef.current = true;
       setProject(nextProject);
       setLastSavedAt(savedAt);
+      markClean();
       notify(`Saved '${title}' locally`);
     } catch {
       notify('Could not save to browser storage');
@@ -868,8 +986,10 @@ export default function App() {
     }
     undoStack.current = [];
     redoStack.current = [];
+    skipNextDirtyMarkRef.current = true;
     setProject(scheduleProject(bundle.project, settings.fileSettings.workingTime.hoursPerDay).project);
     setLastSavedAt(bundle.savedAt);
+    markClean();
     notify(`Restored '${bundle.project.title}'`);
   };
 
@@ -877,8 +997,10 @@ export default function App() {
     const title = customTitle?.trim() || project.title;
     const nextProject: ProjectData = { ...scheduled.project, title };
     const savedAt = new Date().toISOString();
+    skipNextDirtyMarkRef.current = true;
     setProject(nextProject);
     setLastSavedAt(savedAt);
+    markClean();
     triggerDownload(
       `${title.replace(/\s+/g, '_')}.gantt.json`,
       JSON.stringify({ savedAt, project: nextProject }, null, 2),
@@ -894,10 +1016,12 @@ export default function App() {
       if (!loaded?.tasks) throw new Error('Invalid project file');
       undoStack.current = [];
       redoStack.current = [];
+      skipNextDirtyMarkRef.current = true;
       setProject(scheduleProject(loaded, settings.fileSettings.workingTime.hoursPerDay).project);
       if ('savedAt' in raw && typeof raw.savedAt === 'string') {
         setLastSavedAt(raw.savedAt);
       }
+      markClean();
       notify(`Opened '${loaded.title}'`);
     } catch {
       notify('Could not parse .gantt.json file');
@@ -1397,6 +1521,30 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setRecoverySnapshots(listRecoverySnapshots());
+              setRecoveryBrowserOpen(true);
+            }}
+            title="Click to browse Auto-Save & Recovery Snapshots"
+            className="hidden md:inline text-[11px] px-1.5 py-0.5 rounded hover:bg-black/10 cursor-pointer whitespace-nowrap"
+            style={{ color: isDirty ? tokens.text : tokens.muted }}
+          >
+            {!autoSaveEnabled
+              ? isDirty
+                ? 'Unsaved changes'
+                : 'Auto-Save off'
+              : isDirty
+                ? lastAutoSavedAt
+                  ? `Auto-saved ${formatShortClock(lastAutoSavedAt)} (unsaved)`
+                  : 'Unsaved changes'
+                : lastSavedAt
+                  ? `Saved ${formatShortClock(lastSavedAt)}`
+                  : lastAutoSavedAt
+                    ? `Auto-saved ${formatShortClock(lastAutoSavedAt)}`
+                    : `Auto-Save on (${autoSaveIntervalMin}m)`}
+          </button>
           <div className="flex items-center gap-0.5">
             {(
               [
@@ -1451,7 +1599,9 @@ export default function App() {
           onNewProject={() => {
             undoStack.current = [];
             redoStack.current = [];
+            skipNextDirtyMarkRef.current = true;
             setProject(createSampleProjectData());
+            markClean();
             notify('Loaded clean starter project');
           }}
           onSaveLocal={handleSaveLocal}
@@ -1462,7 +1612,9 @@ export default function App() {
             if (imported) {
               undoStack.current = [];
               redoStack.current = [];
+              skipNextDirtyMarkRef.current = true;
               setProject(imported);
+              markClean();
               notify(`Imported '${imported.title}'`);
             } else {
               notify('Could not parse XML file');
@@ -1473,8 +1625,10 @@ export default function App() {
               const res = importMppToProject(bytes, filename);
               undoStack.current = [];
               redoStack.current = [];
+              skipNextDirtyMarkRef.current = true;
               setProject(res.project);
               setSelectedTaskId(res.project.tasks[0]?.id ?? null);
+              markClean();
               notify(
                 `Imported '${res.project.title}' (${res.format.toUpperCase()}${
                   res.warningCount ? ` · ${res.warningCount} warning${res.warningCount === 1 ? '' : 's'}` : ''
@@ -1503,7 +1657,43 @@ export default function App() {
             setOptionsOpen(false);
             notify('Saved preferences & ribbon layout');
           }}
+          onOpenRecovery={() => {
+            setRecoverySnapshots(listRecoverySnapshots());
+            setRecoveryBrowserOpen(true);
+          }}
           onClose={() => setOptionsOpen(false)}
+        />
+      )}
+
+      {pendingRecovery && (
+        <CrashRecoveryModal
+          snapshot={pendingRecovery}
+          backupCount={recoverySnapshots.length}
+          tokens={tokens}
+          onRecover={handleRestoreRecoverySnapshot}
+          onDiscard={() => {
+            clearRecoverySession();
+            setPendingRecovery(null);
+            notify('Discarded unrecovered session');
+          }}
+          onBrowseAll={() => {
+            setRecoverySnapshots(listRecoverySnapshots());
+            setPendingRecovery(null);
+            setRecoveryBrowserOpen(true);
+          }}
+        />
+      )}
+
+      {recoveryBrowserOpen && (
+        <RecoverySnapshotsModal
+          snapshots={recoverySnapshots}
+          tokens={tokens}
+          onRestore={handleRestoreRecoverySnapshot}
+          onDelete={(sid) => {
+            const next = deleteRecoverySnapshot(sid);
+            setRecoverySnapshots(next);
+          }}
+          onClose={() => setRecoveryBrowserOpen(false)}
         />
       )}
 

@@ -392,6 +392,9 @@ export interface AppSettings {
   usageDetailRows?: UsageDetailField[];
   usageLeftColWidths5?: [number, number, number, number, number];
   tableHiddenColumns?: Partial<Record<'resources' | 'wbs' | 'resource_usage' | 'task_usage', string[]>>;
+  autoSaveEnabled?: boolean;
+  autoSaveIntervalMinutes?: number;
+  autoSaveKeepBackups?: number;
 }
 
 export interface ThemeTokens {

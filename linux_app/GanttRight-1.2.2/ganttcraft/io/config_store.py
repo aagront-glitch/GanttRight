@@ -164,6 +164,9 @@ class AppConfig:
         default_factory=lambda: ["work", "actual_work", "remaining_work"]
     )
     table_hidden_columns: Dict[str, List[str]] = field(default_factory=dict)
+    autosave_enabled: bool = True
+    autosave_interval_minutes: int = 2
+    autosave_keep_backups: int = 5
 
 
 def default_ribbon_config() -> RibbonConfig:
@@ -590,6 +593,9 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             usage_left_col_widths_5=usage_widths_5,
             usage_detail_rows=usage_detail_rows,
             table_hidden_columns=table_hidden,
+            autosave_enabled=bool(raw.get("autosave_enabled", True)),
+            autosave_interval_minutes=max(1, min(60, int(raw.get("autosave_interval_minutes", 2)))),
+            autosave_keep_backups=max(1, min(30, int(raw.get("autosave_keep_backups", 5)))),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return AppConfig()

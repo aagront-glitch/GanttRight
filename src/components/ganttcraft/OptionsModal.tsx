@@ -13,9 +13,10 @@ interface OptionsModalProps {
   tokens: ThemeTokens;
   onSave: (next: AppSettings) => void;
   onClose: () => void;
+  onOpenRecovery?: () => void;
 }
 
-export function OptionsModal({ settings, tokens, onSave, onClose }: OptionsModalProps) {
+export function OptionsModal({ settings, tokens, onSave, onClose, onOpenRecovery }: OptionsModalProps) {
   const [draft, setDraft] = useState<AppSettings>(() => JSON.parse(JSON.stringify(settings)));
   const [section, setSection] = useState<'general' | 'ribbon'>('ribbon');
   const [selectedTabIdx, setSelectedTabIdx] = useState(0);
@@ -210,6 +211,79 @@ export function OptionsModal({ settings, tokens, onSave, onClose }: OptionsModal
                     ))}
                   </div>
                 </div>
+                <div
+                  className="rounded-md border p-4 space-y-3"
+                  style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+                >
+                  <div className="text-xs font-semibold">Auto Save &amp; Crash Recovery</div>
+                  <label className="flex items-center gap-2 text-xs cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draft.autoSaveEnabled ?? true}
+                      onChange={(e) =>
+                        setDraft({ ...draft, autoSaveEnabled: e.target.checked })
+                      }
+                      className="cursor-pointer"
+                    />
+                    <span>Enable automatic recovery snapshots in the background</span>
+                  </label>
+
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    <label className="inline-flex items-center gap-2">
+                      <span style={{ color: tokens.muted }}>Save snapshot every:</span>
+                      <select
+                        disabled={!(draft.autoSaveEnabled ?? true)}
+                        value={draft.autoSaveIntervalMinutes ?? 2}
+                        onChange={(e) =>
+                          setDraft({ ...draft, autoSaveIntervalMinutes: Number(e.target.value) })
+                        }
+                        className="px-2 py-1 text-xs rounded border disabled:opacity-50"
+                        style={{ borderColor: tokens.border, background: tokens.surface, color: tokens.text }}
+                      >
+                        {[1, 2, 5, 10, 15].map((mins) => (
+                          <option key={mins} value={mins}>
+                            {mins} minute{mins !== 1 ? 's' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="inline-flex items-center gap-2">
+                      <span style={{ color: tokens.muted }}>Keep rolling backups:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
+                        disabled={!(draft.autoSaveEnabled ?? true)}
+                        value={draft.autoSaveKeepBackups ?? 5}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            autoSaveKeepBackups: Math.max(1, Math.min(30, Number(e.target.value) || 5)),
+                          })
+                        }
+                        className="w-16 px-2 py-1 text-xs rounded border disabled:opacity-50"
+                        style={{ borderColor: tokens.border, background: tokens.surface, color: tokens.text }}
+                      />
+                    </label>
+                  </div>
+
+                  <p className="text-[11px]" style={{ color: tokens.muted }}>
+                    Snapshots are saved locally and never overwrite your saved schedule until you explicitly click Save.
+                  </p>
+
+                  {onOpenRecovery && (
+                    <button
+                      type="button"
+                      onClick={onOpenRecovery}
+                      className="px-3 py-1.5 text-xs rounded border cursor-pointer"
+                      style={{ borderColor: tokens.border, background: tokens.surface }}
+                    >
+                      View Recovery Snapshots...
+                    </button>
+                  )}
+                </div>
+
                 <div className="text-xs" style={{ color: tokens.muted }}>
                   All preferences and Ribbon customizations persist in your browser locally and in{' '}
                   <code className="font-mono">~/.config/ganttcraft/config.json</code> on Linux.

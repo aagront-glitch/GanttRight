@@ -4,17 +4,21 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from typing import Callable, Optional
+
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QGroupBox,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSpinBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -31,11 +35,17 @@ from .ribbon import COMMAND_LABELS
 
 
 class OptionsDialog(QDialog):
-    def __init__(self, config: AppConfig, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        parent: QWidget | None = None,
+        on_open_recovery: Optional[Callable[[], None]] = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("GanttRight Options")
         self.resize(740, 520)
         self.config = deepcopy(config)
+        self._on_open_recovery = on_open_recovery
 
         root = QVBoxLayout(self)
         tabs = QTabWidget()
@@ -70,8 +80,68 @@ class OptionsDialog(QDialog):
         row.addWidget(self.theme_combo)
         row.addStretch()
         layout.addLayout(row)
+
+        recovery_box = QGroupBox("Auto Save && Crash Recovery")
+        rv = QVBoxLayout(recovery_box)
+        rv.setSpacing(10)
+
+        self.autosave_chk = QCheckBox("Enable automatic recovery snapshots in the background")
+        self.autosave_chk.setChecked(bool(self.config.autosave_enabled))
+        self.autosave_chk.toggled.connect(self._on_autosave_toggled)
+        rv.addWidget(self.autosave_chk)
+
+        interval_row = QHBoxLayout()
+        interval_row.addWidget(QLabel("Save recovery snapshot every:"))
+        self.interval_combo = QComboBox()
+        for mins in (1, 2, 5, 10, 15):
+            self.interval_combo.addItem(f"{mins} minute{'s' if mins != 1 else ''}", mins)
+        i_idx = self.interval_combo.findData(self.config.autosave_interval_minutes)
+        self.interval_combo.setCurrentIndex(i_idx if i_idx >= 0 else 1)
+        self.interval_combo.currentIndexChanged.connect(
+            lambda: setattr(self.config, "autosave_interval_minutes", int(self.interval_combo.currentData() or 2))
+        )
+        interval_row.addWidget(self.interval_combo)
+        interval_row.addStretch()
+        rv.addLayout(interval_row)
+
+        keep_row = QHBoxLayout()
+        keep_row.addWidget(QLabel("Keep rolling recovery backups:"))
+        self.keep_spin = QSpinBox()
+        self.keep_spin.setRange(1, 30)
+        self.keep_spin.setValue(int(self.config.autosave_keep_backups))
+        self.keep_spin.valueChanged.connect(
+            lambda val: setattr(self.config, "autosave_keep_backups", int(val))
+        )
+        keep_row.addWidget(self.keep_spin)
+        keep_row.addStretch()
+        rv.addLayout(keep_row)
+
+        self.interval_combo.setEnabled(bool(self.config.autosave_enabled))
+        self.keep_spin.setEnabled(bool(self.config.autosave_enabled))
+
+        hint = QLabel(
+            "Snapshots are written atomically to ~/.config/ganttcraft/recovery/ and never overwrite "
+            "your project file until you explicitly click Save."
+        )
+        hint.setWordWrap(True)
+        rv.addWidget(hint)
+
+        if self._on_open_recovery is not None:
+            browse_row = QHBoxLayout()
+            browse_btn = QPushButton("View Recovery Snapshots...")
+            browse_btn.clicked.connect(self._on_open_recovery)
+            browse_row.addWidget(browse_btn)
+            browse_row.addStretch()
+            rv.addLayout(browse_row)
+
+        layout.addWidget(recovery_box)
         layout.addStretch()
         return page
+
+    def _on_autosave_toggled(self, checked: bool) -> None:
+        self.config.autosave_enabled = bool(checked)
+        self.interval_combo.setEnabled(bool(checked))
+        self.keep_spin.setEnabled(bool(checked))
 
     def _build_ribbon_tab(self) -> QWidget:
         page = QWidget()

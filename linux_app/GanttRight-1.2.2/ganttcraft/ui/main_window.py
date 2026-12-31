@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QKeySequence, QShortcut
 from PyQt6.QtPrintSupport import QPrinter
 from PyQt6.QtWidgets import (
@@ -81,6 +81,7 @@ from ..io.config_store import (
 from ..io.csv_export import export_tasks_csv
 from ..io.mpp import MppImportError, import_mpp_file
 from ..io.mpx import import_mpx_text
+from ..io.recovery import RecoveryManager, RecoverySnapshot
 from ..io.sample_project import create_blank_project
 from ..io.xml_msp import export_msp_xml, import_msp_xml
 from .backstage import BackstageView
@@ -91,6 +92,7 @@ from .help_dialog import HelpDialog
 from .icons import make_icon
 from .network_widget import NetworkDiagramWidget
 from .options_dialog import OptionsDialog
+from .recovery_dialog import CrashRecoveryDialog, RecoverySnapshotsDialog
 from .ribbon import FluentRibbon, QuickAccessToolbar
 from .table_columns_dialog import TableColumnsDialog
 from .task_details_dialog import TaskDetailsDialog
@@ -113,6 +115,11 @@ class MainWindow(QMainWindow):
         self._inspector_open = True
         self._status_view_btns: dict[str, QToolButton] = {}
         self._usage_task_dialog: Optional[TaskDetailsDialog] = None
+        self.recovery = RecoveryManager()
+        self._dirty = False
+        self._extra_dirty = False
+        self._saved_cmd_sig = self._current_cmd_sig()
+        self._last_autosaved_at: Optional[datetime] = None
 
         self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
         self.resize(self.config.window_width, self.config.window_height)
@@ -120,7 +127,14 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._apply_theme()
         self._bind_shortcuts()
+
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.timeout.connect(self._on_autosave_tick)
+        self._configure_autosave_timer()
+
         self.refresh_all()
+        self._sync_autosave_status_label()
+        QTimer.singleShot(180, self._check_crash_recovery_on_startup)
 
     def _build_ui(self) -> None:
         self.root_stack = QStackedWidget()
@@ -273,9 +287,13 @@ class MainWindow(QMainWindow):
         )
         self.root_stack.addWidget(self.backstage)
 
-        # Status bar with view switcher icons and zoom slider
+        # Status bar with save/recovery indicator, view switcher icons, and zoom slider
         self.status_selection = QLabel("Ready")
         self.statusBar().addWidget(self.status_selection, 1)
+
+        self.status_autosave = QLabel("")
+        self.status_autosave.setStyleSheet("padding-left: 8px; padding-right: 8px;")
+        self.statusBar().addPermanentWidget(self.status_autosave)
 
         view_specs = [
             ("view_gantt", "Gantt Chart"),
@@ -738,6 +756,8 @@ class MainWindow(QMainWindow):
             dlg_task = self.project.get_task(self._usage_task_dialog.task_id)
             if dlg_task is not None:
                 self._usage_task_dialog.refresh_task(dlg_task, self.project, fs)
+        if hasattr(self, "_autosave_timer"):
+            self._update_dirty_from_history()
 
     def _on_task_row_changed(self, row: int) -> None:
         offset = 1 if self.config.file_settings.show_project_summary_task else 0
@@ -1118,6 +1138,7 @@ class MainWindow(QMainWindow):
         elif cmd == "add_resource":
             r = Resource(id=self.project.allocate_resource_id(), name="New Resource", resource_type=ResourceType.WORK)
             self.project.resources.append(r)
+            self._mark_dirty()
             self.refresh_all()
         elif cmd == "zoom_in":
             active = self._active_usage_widget()
@@ -1221,19 +1242,23 @@ class MainWindow(QMainWindow):
             )
             self.project.custom_holidays = list(dialog.holidays)
             save_config(self.config)
+            self._mark_dirty()
             self.refresh_all()
 
     def open_options(self) -> None:
-        dialog = OptionsDialog(self.config, self)
+        dialog = OptionsDialog(self.config, self, on_open_recovery=self._open_recovery_browser)
         if dialog.exec():
             self.config = dialog.config
             save_config(self.config)
+            self._configure_autosave_timer()
+            self._sync_autosave_status_label()
             self._apply_theme()
 
     def _rename_project(self, new_title: str) -> None:
         self.project.title = new_title
         self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
         self.qat.set_title(self.project.title)
+        self._mark_dirty()
 
     def _record_recent(self, path: Path) -> None:
         sp = str(path)
@@ -1247,6 +1272,7 @@ class MainWindow(QMainWindow):
         self.last_saved_at = None
         self.selected_task_id = None
         self.commands.clear()
+        self._mark_clean()
         self.root_stack.setCurrentIndex(0)
         self.views_stack.setCurrentIndex(0)
         self._set_active_status_view("view_gantt")
@@ -1280,6 +1306,7 @@ class MainWindow(QMainWindow):
         self.current_file = target
         self._record_recent(target)
         self.commands.clear()
+        self._mark_clean()
         self.root_stack.setCurrentIndex(0)
         self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
         self.qat.set_title(self.project.title)
@@ -1312,6 +1339,7 @@ class MainWindow(QMainWindow):
         )
         self.current_file = target
         self.last_saved_at = datetime.now()
+        self._mark_clean()
         self._record_recent(target)
         self.backstage.update_save_info(
             self.project.title, self.current_file, self.last_saved_at, self.config.recent_files
@@ -1390,7 +1418,139 @@ class MainWindow(QMainWindow):
         self.report_label.render(printer)
         self.status_selection.setText(f"Exported {Path(chosen).name}")
 
+    def _current_cmd_sig(self) -> tuple[int, tuple[str, ...]]:
+        hist = self.commands.undo_history
+        return (len(hist), tuple(hist[-4:]))
+
+    def _configure_autosave_timer(self) -> None:
+        interval_ms = max(1, int(self.config.autosave_interval_minutes)) * 60 * 1000
+        if self.config.autosave_enabled:
+            self._autosave_timer.start(interval_ms)
+        else:
+            self._autosave_timer.stop()
+
+    def _update_dirty_from_history(self) -> None:
+        has_unsaved_cmds = self._current_cmd_sig() != self._saved_cmd_sig
+        self._dirty = self._extra_dirty or has_unsaved_cmds
+        self._sync_autosave_status_label()
+
+    def _mark_dirty(self) -> None:
+        self._extra_dirty = True
+        self._dirty = True
+        self._sync_autosave_status_label()
+
+    def _mark_clean(self) -> None:
+        self._extra_dirty = False
+        self._dirty = False
+        self._saved_cmd_sig = self._current_cmd_sig()
+        self.recovery.clear_session(remove_latest=False)
+        self._sync_autosave_status_label()
+
+    def _sync_autosave_status_label(self) -> None:
+        if not hasattr(self, "status_autosave"):
+            return
+        if not self.config.autosave_enabled:
+            self.status_autosave.setText("Unsaved changes" if self._dirty else "Auto-Save off")
+            return
+        if self._dirty:
+            if self._last_autosaved_at is not None:
+                self.status_autosave.setText(
+                    f"Auto-saved {self._last_autosaved_at.strftime('%I:%M %p').lstrip('0')} (unsaved)"
+                )
+            else:
+                self.status_autosave.setText("Unsaved changes")
+        elif self.last_saved_at is not None:
+            self.status_autosave.setText(f"Saved {self.last_saved_at.strftime('%I:%M %p').lstrip('0')}")
+        elif self._last_autosaved_at is not None:
+            self.status_autosave.setText(
+                f"Auto-saved {self._last_autosaved_at.strftime('%I:%M %p').lstrip('0')}"
+            )
+        else:
+            self.status_autosave.setText(f"Auto-Save on ({self.config.autosave_interval_minutes}m)")
+
+    def _on_autosave_tick(self) -> None:
+        if not self.config.autosave_enabled or not self._dirty:
+            return
+        try:
+            self.recovery.save_snapshot(
+                self.project,
+                duration_unit=self.config.file_settings.duration_unit,
+                source_file=self.current_file,
+                keep_backups=self.config.autosave_keep_backups,
+                reason="autosave",
+                dirty=True,
+            )
+            self._last_autosaved_at = datetime.now()
+            self._sync_autosave_status_label()
+        except OSError:
+            pass
+
+    def _restore_snapshot(self, snap: RecoverySnapshot) -> None:
+        try:
+            recovered = self.recovery.load_snapshot_project(snap)
+        except Exception as exc:
+            QMessageBox.warning(self, "Recovery Failed", f"Could not load recovery snapshot:\n{exc}")
+            return
+        self.project = recovered
+        self.current_file = Path(snap.source_file) if snap.source_file else None
+        self.last_saved_at = None
+        self.selected_task_id = self.project.tasks[0].id if self.project.tasks else None
+        self.commands.clear()
+        self._extra_dirty = True
+        self._dirty = True
+        self._saved_cmd_sig = self._current_cmd_sig()
+        self.root_stack.setCurrentIndex(0)
+        self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
+        self.qat.set_title(self.project.title)
+        self.backstage.update_save_info(
+            self.project.title, self.current_file, self.last_saved_at, self.config.recent_files
+        )
+        self.refresh_all()
+        self.status_selection.setText(f"Recovered '{self.project.title}' from {snap.formatted_time()}")
+
+    def _open_recovery_browser(self) -> None:
+        snaps = self.recovery.list_snapshots()
+        dlg = RecoverySnapshotsDialog(snaps, self)
+        accepted = dlg.exec()
+        for sid in dlg.deleted_ids:
+            self.recovery.delete_snapshot(sid)
+        if accepted and dlg.selected_snapshot is not None:
+            self._restore_snapshot(dlg.selected_snapshot)
+
+    def _check_crash_recovery_on_startup(self) -> None:
+        snap = self.recovery.detect_unrecovered_session(ignore_current_pid=True)
+        if snap is None:
+            return
+        all_snaps = self.recovery.list_snapshots()
+        dlg = CrashRecoveryDialog(snap, all_snaps, self)
+        accepted = dlg.exec()
+        if accepted and dlg.action == CrashRecoveryDialog.ACTION_RECOVER:
+            self._restore_snapshot(dlg.selected_snapshot)
+        elif accepted and dlg.action == CrashRecoveryDialog.ACTION_BROWSE:
+            self._open_recovery_browser()
+        else:
+            self.recovery.clear_session(remove_latest=False)
+
     def closeEvent(self, event) -> None:  # noqa: N802
+        if self._dirty:
+            reply = QMessageBox.question(
+                self,
+                "Unsaved Changes",
+                "You have unsaved changes. Would you like to save your schedule before closing?",
+                QMessageBox.StandardButton.Save
+                | QMessageBox.StandardButton.Discard
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save,
+            )
+            if reply == QMessageBox.StandardButton.Cancel:
+                event.ignore()
+                return
+            if reply == QMessageBox.StandardButton.Save:
+                self._save_xml(force_dialog=False)
+                if self._dirty:
+                    event.ignore()
+                    return
+        self.recovery.clear_session(remove_latest=False)
         self.config.window_width = self.width()
         self.config.window_height = self.height()
         save_config(self.config)
