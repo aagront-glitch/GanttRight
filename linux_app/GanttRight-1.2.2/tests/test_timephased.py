@@ -415,6 +415,46 @@ class TestTimePhasedGrid(unittest.TestCase):
         self.assertNotIn("dlg.exec()", usage_handler)
         self.assertIn("_on_usage_bucket_work_edited", main_src)
 
+    def test_interactive_bar_resizing_and_handlers(self) -> None:
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        gw_src = (root / "ganttcraft" / "ui" / "gantt_widget.py").read_text(encoding="utf-8")
+        for sig in (
+            "duration_resized = pyqtSignal(int, int)",
+            "bar_moved = pyqtSignal(int, str, object, int)",
+            "progress_dragged = pyqtSignal(int, int)",
+        ):
+            self.assertIn(sig, gw_src)
+        for token in (
+            "def _hit_zone(",
+            "def _link_dot_center(",
+            "def _progress_tip_x(",
+            "def _cancel_drag(",
+            "def keyPressEvent(",
+            "Qt.Key.Key_Escape",
+            '"resize_end"',
+            '"resize_start"',
+            '"move"',
+            '"progress"',
+            '"link"',
+            "ConstraintType.MSO",
+            "ConstraintType.SNET",
+        ):
+            self.assertIn(token, gw_src)
+
+        main_src = (root / "ganttcraft" / "ui" / "main_window.py").read_text(encoding="utf-8")
+        for wire in (
+            "self.gantt_chart.duration_resized.connect(self._on_bar_duration_resized)",
+            "self.gantt_chart.bar_moved.connect(self._on_bar_moved)",
+            "self.gantt_chart.progress_dragged.connect(self._on_bar_progress_dragged)",
+            "def _on_bar_duration_resized(",
+            "def _on_bar_moved(",
+            "def _on_bar_progress_dragged(",
+            "with self.commands.group(",
+        ):
+            self.assertIn(wire, main_src)
+
 
 if __name__ == "__main__":
     unittest.main()

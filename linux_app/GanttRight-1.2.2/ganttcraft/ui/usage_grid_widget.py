@@ -139,10 +139,16 @@ class TimePhasedUsageWidget(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Compact toolbar strip
+        # Compact two-row toolbar strip (row 1: controls, row 2: color legend)
         self.toolbar = QFrame()
-        self.toolbar.setMinimumHeight(40)
-        tb = QHBoxLayout(self.toolbar)
+        self.toolbar.setObjectName("usageToolbar")
+        tb_root = QVBoxLayout(self.toolbar)
+        tb_root.setContentsMargins(0, 0, 0, 0)
+        tb_root.setSpacing(0)
+
+        tb_top = QWidget()
+        tb_top.setMinimumHeight(38)
+        tb = QHBoxLayout(tb_top)
         tb.setContentsMargins(12, 4, 12, 4)
         tb.setSpacing(8)
 
@@ -216,6 +222,41 @@ class TimePhasedUsageWidget(QWidget):
         self.export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.export_btn.clicked.connect(self._on_export_csv)
         tb.addWidget(self.export_btn)
+
+        tb_root.addWidget(tb_top)
+
+        self.legend_bar = QFrame()
+        self.legend_bar.setObjectName("usageLegendBar")
+        lg = QHBoxLayout(self.legend_bar)
+        lg.setContentsMargins(12, 4, 12, 4)
+        lg.setSpacing(14)
+
+        self.legend_title_lbl = QLabel("Legend:")
+        self.legend_work_sample = QLabel("8h")
+        self.legend_work_desc = QLabel("Work (total scheduled)")
+        self.legend_act_sample = QLabel("Act · 8h")
+        self.legend_act_desc = QLabel("Actual Work (completed, locked)")
+        self.legend_rem_sample = QLabel("Rem · 8h")
+        self.legend_rem_desc = QLabel("Remaining Work (future, editable)")
+        self.legend_over_sample = QLabel("12h")
+        self.legend_over_desc = QLabel("Overallocated (exceeds capacity; row name red)")
+
+        for sample, desc in (
+            (self.legend_work_sample, self.legend_work_desc),
+            (self.legend_act_sample, self.legend_act_desc),
+            (self.legend_rem_sample, self.legend_rem_desc),
+            (self.legend_over_sample, self.legend_over_desc),
+        ):
+            if sample is self.legend_work_sample:
+                lg.addWidget(self.legend_title_lbl)
+            pair = QHBoxLayout()
+            pair.setContentsMargins(0, 0, 0, 0)
+            pair.setSpacing(5)
+            pair.addWidget(sample)
+            pair.addWidget(desc)
+            lg.addLayout(pair)
+        lg.addStretch(1)
+        tb_root.addWidget(self.legend_bar)
 
         root.addWidget(self.toolbar)
 
@@ -553,7 +594,38 @@ class TimePhasedUsageWidget(QWidget):
         self.theme = theme
         pal = get_palette(theme)
         self.toolbar.setStyleSheet(
-            f"QFrame {{ background-color: {pal.surface_alt}; border-bottom: 1px solid {pal.border}; }}"
+            f"QFrame#usageToolbar {{ background-color: {pal.surface_alt}; border-bottom: 1px solid {pal.border}; }}"
+        )
+        self.legend_bar.setStyleSheet(
+            f"QFrame#usageLegendBar {{ background-color: {pal.surface}; border-top: 1px solid {pal.border}; }}"
+        )
+        act_fg = self._metric_fg("actual_work").name()
+        rem_fg = self._metric_fg("remaining_work").name()
+        over_bg_c, over_fg_c = self._over_colors()
+        over_bg_css = (
+            f"rgba({over_bg_c.red()}, {over_bg_c.green()}, {over_bg_c.blue()}, {over_bg_c.alpha() / 255.0:.2f})"
+        )
+        desc_style = f"color: {pal.muted}; font-size: 11px; border: none; background: transparent;"
+        self.legend_title_lbl.setStyleSheet(f"color: {pal.muted}; font-size: 11px; font-weight: 600; border: none; background: transparent;")
+        for desc_lbl in (
+            self.legend_work_desc,
+            self.legend_act_desc,
+            self.legend_rem_desc,
+            self.legend_over_desc,
+        ):
+            desc_lbl.setStyleSheet(desc_style)
+        self.legend_work_sample.setStyleSheet(
+            f"color: {pal.text}; font-size: 11px; font-weight: 600; font-family: monospace; border: none; background: transparent;"
+        )
+        self.legend_act_sample.setStyleSheet(
+            f"color: {act_fg}; font-size: 11px; font-style: italic; font-family: monospace; border: none; background: transparent;"
+        )
+        self.legend_rem_sample.setStyleSheet(
+            f"color: {rem_fg}; font-size: 11px; font-family: monospace; border: none; background: transparent;"
+        )
+        self.legend_over_sample.setStyleSheet(
+            f"color: {over_fg_c.name()}; background-color: {over_bg_css}; font-size: 11px; font-weight: 600; "
+            f"font-family: monospace; padding: 0px 5px; border-radius: 3px; border: none;"
         )
         self.empty_label.setStyleSheet(
             f"QLabel {{ background-color: {pal.surface}; color: {pal.muted}; font-size: 13px; }}"

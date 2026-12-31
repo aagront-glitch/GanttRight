@@ -168,6 +168,9 @@ class MainWindow(QMainWindow):
         self.gantt_chart.set_zoom(self.config.gantt_zoom_px_per_day)
         self.gantt_chart.task_selected.connect(self._select_task_by_id)
         self.gantt_chart.link_requested.connect(self._on_drag_link)
+        self.gantt_chart.duration_resized.connect(self._on_bar_duration_resized)
+        self.gantt_chart.bar_moved.connect(self._on_bar_moved)
+        self.gantt_chart.progress_dragged.connect(self._on_bar_progress_dragged)
         self.gantt_scroll = QScrollArea()
         self.gantt_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.gantt_scroll.setWidget(self.gantt_chart)
@@ -790,6 +793,40 @@ class MainWindow(QMainWindow):
 
     def _on_drag_link(self, pred_id: int, succ_id: int, link_type: str) -> None:
         self.commands.push(AddDependencyCommand(succ_id, Dependency(pred_id, LinkType(link_type))), self.project)
+        self.refresh_all()
+
+    def _on_bar_duration_resized(self, task_id: int, new_duration_minutes: int) -> None:
+        task = self.project.get_task(task_id)
+        if task is None or task.summary or task.milestone:
+            return
+        mins = max(1, int(new_duration_minutes))
+        self.commands.push(EditTaskFieldCommand(task_id, "duration_minutes", mins), self.project)
+        self.project.recalculate_task_effort(task)
+        self.refresh_all()
+
+    def _on_bar_moved(self, task_id: int, constraint_type_val: str, constraint_dt: object, new_duration_minutes: int) -> None:
+        task = self.project.get_task(task_id)
+        if task is None or task.summary:
+            return
+        try:
+            ctype = ConstraintType(constraint_type_val)
+        except ValueError:
+            ctype = ConstraintType.SNET
+        label = "Resize bar start" if new_duration_minutes >= 0 else "Move task bar"
+        with self.commands.group(label, self.project):
+            self.commands.push(EditTaskFieldCommand(task_id, "constraint_type", ctype), self.project)
+            self.commands.push(EditTaskFieldCommand(task_id, "constraint_date", constraint_dt), self.project)
+            if new_duration_minutes >= 0 and not task.milestone:
+                self.commands.push(EditTaskFieldCommand(task_id, "duration_minutes", max(1, int(new_duration_minutes))), self.project)
+        self.project.recalculate_task_effort(task)
+        self.refresh_all()
+
+    def _on_bar_progress_dragged(self, task_id: int, new_percent: int) -> None:
+        task = self.project.get_task(task_id)
+        if task is None or task.summary or task.milestone:
+            return
+        pct = max(0, min(100, int(new_percent)))
+        self.commands.push(EditTaskFieldCommand(task_id, "percent_complete", pct), self.project)
         self.refresh_all()
 
     def _on_zoom_changed(self, value: int) -> None:

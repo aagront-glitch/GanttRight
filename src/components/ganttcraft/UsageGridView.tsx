@@ -231,129 +231,172 @@ export function UsageGridView({
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden" style={{ background: tokens.windowBg, color: tokens.text }}>
       {/* View Toolbar */}
       <div
-        className="px-3 py-2 border-b flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs shrink-0"
+        className="border-b text-xs shrink-0"
         style={{ background: tokens.surfaceAlt, borderColor: tokens.border }}
       >
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-[13px]">
-            {mode === 'resource' ? 'Resource Usage' : 'Task Usage'}
-          </span>
-          <span
-            className="font-mono text-[11px] tabular-nums"
-            style={{
-              color: grid.overallocatedCellCount > 0 ? tokens.critical : tokens.muted,
-              fontWeight: grid.overallocatedCellCount > 0 ? 600 : 400,
-            }}
+        {/* Row 1: Title, metrics & controls */}
+        <div className="px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-[13px]">
+              {mode === 'resource' ? 'Resource Usage' : 'Task Usage'}
+            </span>
+            <span
+              className="font-mono text-[11px] tabular-nums"
+              style={{
+                color: grid.overallocatedCellCount > 0 ? tokens.critical : tokens.muted,
+                fontWeight: grid.overallocatedCellCount > 0 ? 600 : 400,
+              }}
+            >
+              · {totalLabel} work ({formatHours(grid.grandActualMinutes, false)} act · {formatHours(grid.grandRemainingMinutes, false)} rem) ·{' '}
+              {grid.overallocatedCellCount > 0
+                ? `${grid.overallocatedCellCount} overalloc`
+                : 'No overallocations'}
+            </span>
+          </div>
+
+          <div className="flex-1" />
+
+          {/* Stacked Detail Metric Selector */}
+          <div className="inline-flex items-center gap-2 border rounded px-2 py-0.5" style={{ background: tokens.surface, borderColor: tokens.border }}>
+            <span className="text-[11px] font-medium" style={{ color: tokens.muted }}>Details:</span>
+            {ALL_DETAIL_FIELDS.map((field) => {
+              const checked = activeDetails.includes(field);
+              return (
+                <label key={field} className="inline-flex items-center gap-1 text-[11px] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={checked && activeDetails.length <= 1}
+                    onChange={() => toggleDetailField(field)}
+                    className="cursor-pointer disabled:cursor-not-allowed"
+                  />
+                  <span>{USAGE_DETAIL_FULL_LABELS[field]}</span>
+                </label>
+              );
+            })}
+          </div>
+
+          <label className="inline-flex items-center gap-1.5" style={{ color: tokens.muted }}>
+            <span>View by:</span>
+            <select
+              value={timescale}
+              onChange={(e) => onTimescaleChange(e.target.value as UsageTimeScale)}
+              className="rounded border px-2 py-1 text-xs cursor-pointer"
+              style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
+            >
+              <option value="day">Days</option>
+              <option value="week">Weeks</option>
+              <option value="month">Months</option>
+            </select>
+          </label>
+
+          <label className="inline-flex items-center gap-1.5" style={{ color: tokens.muted }}>
+            <span>Date format:</span>
+            <select
+              value={activeFormat}
+              onChange={(e) => onDateFormatChange(timescale, e.target.value)}
+              className="rounded border px-2 py-1 text-xs cursor-pointer"
+              style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
+            >
+              {DATE_FORMAT_OPTIONS[timescale].map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {mode === 'resource' && (
+            <select
+              value={displayMode}
+              onChange={(e) => setDisplayMode(e.target.value as 'hours' | 'units')}
+              className="rounded border px-2 py-1 text-xs cursor-pointer"
+              style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
+              aria-label="Resource Usage value display mode"
+            >
+              <option value="hours">Hours</option>
+              <option value="units">Units %</option>
+            </select>
+          )}
+
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={overallocatedOnly}
+              onChange={(e) => setOverallocatedOnly(e.target.checked)}
+              className="cursor-pointer"
+            />
+            <span>Overallocated Only</span>
+          </label>
+
+          <button
+            type="button"
+            onClick={() => setExpandedIds(new Set(grid.rows.map((r) => r.entityId)))}
+            className="px-2 py-1 rounded border text-xs cursor-pointer hover:opacity-85"
+            style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
           >
-            · {totalLabel} work ({formatHours(grid.grandActualMinutes, false)} act · {formatHours(grid.grandRemainingMinutes, false)} rem) ·{' '}
-            {grid.overallocatedCellCount > 0
-              ? `${grid.overallocatedCellCount} overalloc`
-              : 'No overallocations'}
-          </span>
+            Expand All
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setExpandedIds(new Set())}
+            className="px-2 py-1 rounded border text-xs cursor-pointer hover:opacity-85"
+            style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
+          >
+            Collapse All
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="px-2.5 py-1 rounded border text-xs inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
+            style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            Export CSV
+          </button>
         </div>
 
-        <div className="flex-1" />
+        {/* Row 2: Color Legend with Sample Text */}
+        <div
+          className="px-3 py-1 border-t flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]"
+          style={{ borderColor: tokens.border, background: tokens.surface }}
+          aria-label="Usage grid color legend"
+        >
+          <span className="font-medium" style={{ color: tokens.muted }}>Legend:</span>
 
-        {/* Stacked Detail Metric Selector */}
-        <div className="inline-flex items-center gap-2 border rounded px-2 py-0.5" style={{ background: tokens.surface, borderColor: tokens.border }}>
-          <span className="text-[11px] font-medium" style={{ color: tokens.muted }}>Details:</span>
-          {ALL_DETAIL_FIELDS.map((field) => {
-            const checked = activeDetails.includes(field);
-            return (
-              <label key={field} className="inline-flex items-center gap-1 text-[11px] cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={checked && activeDetails.length <= 1}
-                  onChange={() => toggleDetailField(field)}
-                  className="cursor-pointer disabled:cursor-not-allowed"
-                />
-                <span>{USAGE_DETAIL_FULL_LABELS[field]}</span>
-              </label>
-            );
-          })}
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-mono font-semibold tabular-nums" style={{ color: tokens.text }}>
+              8h
+            </span>
+            <span style={{ color: tokens.muted }}>Work (total scheduled)</span>
+          </span>
+
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-mono italic tabular-nums" style={{ color: actualColor }}>
+              Act · 8h
+            </span>
+            <span style={{ color: tokens.muted }}>Actual Work (completed, locked)</span>
+          </span>
+
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-mono tabular-nums" style={{ color: remainingColor }}>
+              Rem · 8h
+            </span>
+            <span style={{ color: tokens.muted }}>Remaining Work (future, editable)</span>
+          </span>
+
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="font-mono font-semibold tabular-nums px-1.5 py-0 rounded"
+              style={{ background: overBg, color: tokens.critical }}
+            >
+              12h
+            </span>
+            <span style={{ color: tokens.muted }}>Overallocated (exceeds capacity; row name red)</span>
+          </span>
         </div>
-
-        <label className="inline-flex items-center gap-1.5" style={{ color: tokens.muted }}>
-          <span>View by:</span>
-          <select
-            value={timescale}
-            onChange={(e) => onTimescaleChange(e.target.value as UsageTimeScale)}
-            className="rounded border px-2 py-1 text-xs cursor-pointer"
-            style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
-          >
-            <option value="day">Days</option>
-            <option value="week">Weeks</option>
-            <option value="month">Months</option>
-          </select>
-        </label>
-
-        <label className="inline-flex items-center gap-1.5" style={{ color: tokens.muted }}>
-          <span>Date format:</span>
-          <select
-            value={activeFormat}
-            onChange={(e) => onDateFormatChange(timescale, e.target.value)}
-            className="rounded border px-2 py-1 text-xs cursor-pointer"
-            style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
-          >
-            {DATE_FORMAT_OPTIONS[timescale].map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {mode === 'resource' && (
-          <select
-            value={displayMode}
-            onChange={(e) => setDisplayMode(e.target.value as 'hours' | 'units')}
-            className="rounded border px-2 py-1 text-xs cursor-pointer"
-            style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
-            aria-label="Resource Usage value display mode"
-          >
-            <option value="hours">Hours</option>
-            <option value="units">Units %</option>
-          </select>
-        )}
-
-        <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={overallocatedOnly}
-            onChange={(e) => setOverallocatedOnly(e.target.checked)}
-            className="cursor-pointer"
-          />
-          <span>Overallocated Only</span>
-        </label>
-
-        <button
-          type="button"
-          onClick={() => setExpandedIds(new Set(grid.rows.map((r) => r.entityId)))}
-          className="px-2 py-1 rounded border text-xs cursor-pointer hover:opacity-85"
-          style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
-        >
-          Expand All
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setExpandedIds(new Set())}
-          className="px-2 py-1 rounded border text-xs cursor-pointer hover:opacity-85"
-          style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
-        >
-          Collapse All
-        </button>
-
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          className="px-2.5 py-1 rounded border text-xs inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
-          style={{ background: tokens.surface, borderColor: tokens.border, color: tokens.text }}
-        >
-          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-          Export CSV
-        </button>
       </div>
 
       {/* Main Synchronized Grid */}
@@ -693,18 +736,21 @@ export function UsageGridView({
 
                                     if (col.key === 'name') {
                                       if (!isFirst) return null;
+                                      const isTaskChild = parent.kind === 'resource';
                                       return (
                                         <td
                                           key="name"
                                           rowSpan={rowSpanCount}
-                                          className="sticky z-10 pl-6 pr-2 border-b border-r truncate align-middle cursor-pointer hover:underline"
+                                          className={`sticky z-10 pl-6 pr-2 border-b border-r truncate align-middle ${
+                                            isTaskChild ? 'cursor-pointer hover:underline' : ''
+                                          }`}
                                           style={{
                                             ...commonStyle,
                                             borderBottom: `1px solid ${tokens.border}`,
                                             color: hasOver ? tokens.critical : tokens.text,
                                           }}
-                                          title="Click to open Task Details"
-                                          onClick={() => onOpenTaskDetails?.(child.taskId)}
+                                          title={isTaskChild ? 'Click to open Task Details' : undefined}
+                                          onClick={isTaskChild ? () => onOpenTaskDetails?.(child.taskId) : undefined}
                                         >
                                           {childLabel}
                                         </td>

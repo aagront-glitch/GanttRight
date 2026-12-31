@@ -157,6 +157,23 @@ export function GanttSplitView({
 }: GanttSplitViewProps) {
   const [dragPredId, setDragPredId] = useState<number | null>(null);
   const [dragPoint, setDragPoint] = useState<{ x: number; y: number } | null>(null);
+  const [hoveredTaskId, setHoveredTaskId] = useState<number | null>(null);
+  const [barDrag, setBarDrag] = useState<{
+    taskId: number;
+    mode: 'resize_end' | 'resize_start' | 'move' | 'progress';
+    startX: number;
+    origStartDay: number;
+    origFinishDay: number;
+    origDurationDays: number;
+    origPercent: number;
+    milestone: boolean;
+    curStartDay: number;
+    curFinishDay: number;
+    curDurationDays: number;
+    curPercent: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'general' | 'predecessors' | 'resources'>('general');
   const [predecessorRowCounts, setPredecessorRowCounts] = useState<Record<number, number>>({});
   const [resourceRowCounts, setResourceRowCounts] = useState<Record<number, number>>({});
@@ -249,6 +266,154 @@ export function GanttSplitView({
     if (!rect) return { x: 0, y: 0 };
     return { x: clientX - rect.left, y: clientY - rect.top };
   };
+
+  const toIsoDate = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const computePredecessorMinStart = (task: TaskItem) => {
+    let minStart = 0;
+    for (const dep of task.dependencies) {
+      const pred = project.tasks.find((t) => t.id === dep.predecessorId);
+      if (!pred || pred.summary) continue;
+      if (dep.linkType === 'FS') minStart = Math.max(minStart, pred.earlyFinishDay + dep.lagDays);
+      else if (dep.linkType === 'SS') minStart = Math.max(minStart, pred.earlyStartDay + dep.lagDays);
+      else if (dep.linkType === 'FF') minStart = Math.max(minStart, pred.earlyFinishDay + dep.lagDays - task.durationDays);
+      else minStart = Math.max(minStart, pred.earlyStartDay + dep.lagDays - task.durationDays);
+    }
+    return minStart;
+  };
+
+  useEffect(() => {
+    if (!barDrag) return;
+    const snapDays = (val: number, fine: boolean) => {
+      const step = fine ? 0.25 : 0.5;
+      return Math.round(val / step) * step;
+    };
+
+    const onMove = (e: MouseEvent) => {
+      const dx = e.clientX - barDrag.startX;
+      const deltaDays = dx / zoomPxPerDay;
+      const fine = e.shiftKey;
+      const minDur = fine ? 0.25 : 0.5;
+
+      setBarDrag((prev) => {
+        if (!prev) return null;
+        if (prev.mode === 'resize_end') {
+          const nextDur = Math.max(minDur, snapDays(prev.origDurationDays + deltaDays, fine));
+          return {
+            ...prev,
+            curDurationDays: nextDur,
+            curFinishDay: prev.origStartDay + nextDur,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          };
+        }
+        if (prev.mode === 'resize_start') {
+          const rawStart = Math.max(0, snapDays(prev.origStartDay + deltaDays, fine));
+          const maxStart = Math.max(0, prev.origFinishDay - minDur);
+          const nextStart = Math.min(rawStart, maxStart);
+          const nextDur = Math.max(minDur, Math.round((prev.origFinishDay - nextStart) * 100) / 100);
+          return {
+            ...prev,
+            curStartDay: nextStart,
+            curDurationDays: nextDur,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          };
+        }
+        if (prev.mode === 'move') {
+          const nextStart = Math.max(0, snapDays(prev.origStartDay + deltaDays, fine));
+          return {
+            ...prev,
+            curStartDay: nextStart,
+            curFinishDay: prev.milestone ? nextStart : nextStart + prev.origDurationDays,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          };
+        }
+        // progress drag
+        const barPx = Math.max(14, (prev.origFinishDay - prev.origStartDay) * zoomPxPerDay);
+        const pctRaw = prev.origPercent + (dx / Math.max(10, barPx - 4)) * 100;
+        const step = fine ? 1 : 5;
+        const nextPct = Math.max(0, Math.min(100, Math.round(pctRaw / step) * step));
+        return {
+          ...prev,
+          curPercent: nextPct,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        };
+      });
+    };
+
+    const onUp = () => {
+      setBarDrag((cur) => {
+        if (!cur) return null;
+        const task = project.tasks.find((t) => t.id === cur.taskId);
+        if (!task) return null;
+        if (cur.mode === 'resize_end') {
+          if (Math.abs(cur.curDurationDays - cur.origDurationDays) >= 0.01) {
+            onEditTask(task.id, { durationDays: cur.curDurationDays, milestone: false });
+          }
+        } else if (cur.mode === 'resize_start') {
+          if (
+            Math.abs(cur.curStartDay - cur.origStartDay) >= 0.01 ||
+            Math.abs(cur.curDurationDays - cur.origDurationDays) >= 0.01
+          ) {
+            const predMin = computePredecessorMinStart(task);
+            const targetDate = addWorkingDaysToDate(
+              project.startDate,
+              Math.round(cur.curStartDay),
+              project.holidays,
+              wt.workingWeekdays
+            );
+            onEditTask(task.id, {
+              durationDays: cur.curDurationDays,
+              constraintType: cur.curStartDay < predMin - 0.01 ? 'MSO' : 'SNET',
+              constraintDate: toIsoDate(targetDate),
+            });
+          }
+        } else if (cur.mode === 'move') {
+          if (Math.abs(cur.curStartDay - cur.origStartDay) >= 0.01) {
+            const predMin = computePredecessorMinStart(task);
+            const targetDate = addWorkingDaysToDate(
+              project.startDate,
+              Math.round(cur.curStartDay),
+              project.holidays,
+              wt.workingWeekdays
+            );
+            onEditTask(task.id, {
+              constraintType: cur.curStartDay < predMin - 0.01 ? 'MSO' : 'SNET',
+              constraintDate: toIsoDate(targetDate),
+            });
+          }
+        } else if (cur.mode === 'progress') {
+          if (cur.curPercent !== cur.origPercent) {
+            onEditTask(task.id, { percentComplete: cur.curPercent });
+          }
+        }
+        return null;
+      });
+    };
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setBarDrag(null);
+      }
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [barDrag !== null, zoomPxPerDay, project, wt.workingWeekdays, onEditTask]);
 
   const renderCell = (task: TaskItem, colId: TaskColumnId, borderStyle: React.CSSProperties) => {
     const predsText = task.dependencies
@@ -745,6 +910,17 @@ export function GanttSplitView({
             const geo = barGeometry.get(task.id);
             if (!geo) return null;
             const color = showCritical && task.critical ? colCritBar : colTaskBar;
+            const isActiveDrag = barDrag?.taskId === task.id;
+            const isHot = hoveredTaskId === task.id || selectedTaskId === task.id || isActiveDrag;
+
+            const dispStartDay = isActiveDrag ? barDrag!.curStartDay : task.earlyStartDay;
+            const dispFinishDay = isActiveDrag ? barDrag!.curFinishDay : task.earlyFinishDay;
+            const dispDurDays = isActiveDrag ? barDrag!.curDurationDays : task.durationDays;
+            const dispPct = isActiveDrag ? barDrag!.curPercent : task.percentComplete;
+            const dx1 = dispStartDay * zoomPxPerDay + 12;
+            const dx2 = task.milestone
+              ? dx1
+              : Math.max(dx1 + 10, dispFinishDay * zoomPxPerDay + 12);
 
             const handleBarMouseUp = (e: React.MouseEvent) => {
               if (dragPredId !== null && dragPredId !== task.id) {
@@ -755,27 +931,70 @@ export function GanttSplitView({
               }
             };
 
+            const startBarDrag = (
+              e: React.MouseEvent,
+              mode: 'resize_end' | 'resize_start' | 'move' | 'progress'
+            ) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onSelectTask(task.id);
+              setBarDrag({
+                taskId: task.id,
+                mode,
+                startX: e.clientX,
+                origStartDay: task.earlyStartDay,
+                origFinishDay: task.earlyFinishDay,
+                origDurationDays: task.durationDays,
+                origPercent: task.percentComplete,
+                milestone: task.milestone,
+                curStartDay: task.earlyStartDay,
+                curFinishDay: task.earlyFinishDay,
+                curDurationDays: task.durationDays,
+                curPercent: task.percentComplete,
+                clientX: e.clientX,
+                clientY: e.clientY,
+              });
+            };
+
             if (task.milestone) {
               const r = 7;
               return (
                 <g
                   key={task.id}
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                    onSelectTask(task.id);
-                    setDragPredId(task.id);
-                    setDragPoint(toSvgCoords(e.clientX, e.clientY));
-                  }}
+                  onMouseEnter={() => setHoveredTaskId(task.id)}
+                  onMouseLeave={() => setHoveredTaskId((cur) => (cur === task.id ? null : cur))}
+                  onMouseDown={(e) => startBarDrag(e, 'move')}
                   onMouseUp={handleBarMouseUp}
-                  className="cursor-pointer"
+                  style={{ cursor: barDrag?.mode === 'move' && isActiveDrag ? 'grabbing' : 'grab' }}
                 >
                   <polygon
-                    points={`${geo.x1},${geo.cy - r} ${geo.x1 + r},${geo.cy} ${geo.x1},${geo.cy + r} ${geo.x1 - r},${geo.cy}`}
+                    points={`${dx1},${geo.cy - r} ${dx1 + r},${geo.cy} ${dx1},${geo.cy + r} ${dx1 - r},${geo.cy}`}
                     fill={showCritical && task.critical ? colMilestoneCrit : colMilestone}
+                    stroke={isActiveDrag ? tokens.accent : undefined}
+                    strokeWidth={isActiveDrag ? 2 : 0}
                   />
+                  {isHot && !barDrag && (
+                    <circle
+                      cx={dx1 + 14}
+                      cy={geo.cy}
+                      r={4.2}
+                      fill={tokens.surface}
+                      stroke={tokens.accent}
+                      strokeWidth={1.6}
+                      style={{ cursor: 'crosshair' }}
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        onSelectTask(task.id);
+                        setDragPredId(task.id);
+                        setDragPoint(toSvgCoords(e.clientX, e.clientY));
+                      }}
+                    >
+                      <title>Drag to link predecessor → successor</title>
+                    </circle>
+                  )}
                   {fileSettings.barLabelMode !== 'none' && (
-                    <text x={geo.x1 + 12} y={geo.cy + 4} fontSize={10.5} fill={tokens.muted}>
-                      {fmtShortDate(project.startDate, task.earlyStartDay, project.holidays, wt.workingWeekdays)}
+                    <text x={dx1 + (isHot ? 23 : 12)} y={geo.cy + 4} fontSize={10.5} fill={tokens.muted}>
+                      {fmtShortDate(project.startDate, dispStartDay, project.holidays, wt.workingWeekdays)}
                     </text>
                   )}
                 </g>
@@ -793,7 +1012,7 @@ export function GanttSplitView({
               );
             }
 
-            const w = Math.max(14, geo.x2 - geo.x1);
+            const w = Math.max(14, dx2 - dx1);
             const barY = geo.cy - barH / 2;
             const innerR = Math.max(2, barR - 2);
             const assignedNames = project.assignments
@@ -802,8 +1021,8 @@ export function GanttSplitView({
               .filter(Boolean)
               .join(', ');
             const progW =
-              fileSettings.showProgressOverlay && task.percentComplete > 0
-                ? Math.max(6, ((w - 4) * Math.min(100, task.percentComplete)) / 100)
+              fileSettings.showProgressOverlay && dispPct > 0
+                ? Math.max(6, ((w - 4) * Math.min(100, dispPct)) / 100)
                 : 0;
 
             const rightLabel =
@@ -812,9 +1031,9 @@ export function GanttSplitView({
                 : fileSettings.barLabelMode === 'name'
                 ? task.name
                 : fileSettings.barLabelMode === 'duration'
-                ? formatDuration(task.durationDays, fileSettings.durationUnit, wt)
+                ? formatDuration(dispDurDays, fileSettings.durationUnit, wt)
                 : fileSettings.barLabelMode === 'percent'
-                ? `${task.percentComplete}%`
+                ? `${dispPct}%`
                 : assignedNames || task.name;
 
             const activeSlot = project.activeBaselineSlot ?? 0;
@@ -835,18 +1054,14 @@ export function GanttSplitView({
               bFinish !== undefined;
             const bx1 = hasBaseline ? bStart! * zoomPxPerDay + 12 : 0;
             const bx2 = hasBaseline ? Math.max(bx1 + 6, bFinish! * zoomPxPerDay + 12) : 0;
+            const progTipX = dx1 + 2 + progW;
 
             return (
               <g
                 key={task.id}
-                onMouseDown={(e) => {
-                  e.stopPropagation();
-                  onSelectTask(task.id);
-                  setDragPredId(task.id);
-                  setDragPoint(toSvgCoords(e.clientX, e.clientY));
-                }}
+                onMouseEnter={() => setHoveredTaskId(task.id)}
+                onMouseLeave={() => setHoveredTaskId((cur) => (cur === task.id ? null : cur))}
                 onMouseUp={handleBarMouseUp}
-                className="cursor-pointer"
               >
                 {hasBaseline && (
                   <rect
@@ -861,9 +1076,31 @@ export function GanttSplitView({
                   />
                 )}
 
-                <g filter={fileSettings.bar3D ? 'url(#gc-bar-shadow)' : undefined}>
+                {/* Original ghost outline while dragging/resizing */}
+                {isActiveDrag && (barDrag!.mode === 'move' || barDrag!.mode === 'resize_start' || barDrag!.mode === 'resize_end') && (
                   <rect
                     x={geo.x1}
+                    y={barY}
+                    width={Math.max(14, geo.x2 - geo.x1)}
+                    height={barH}
+                    rx={barR}
+                    ry={barR}
+                    fill={color}
+                    fillOpacity={0.18}
+                    stroke={color}
+                    strokeDasharray="3 2"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {/* Bar Body (drag horizontally to reschedule / move) */}
+                <g
+                  filter={fileSettings.bar3D ? 'url(#gc-bar-shadow)' : undefined}
+                  onMouseDown={(e) => startBarDrag(e, 'move')}
+                  style={{ cursor: barDrag?.mode === 'move' && isActiveDrag ? 'grabbing' : 'grab' }}
+                >
+                  <rect
+                    x={dx1}
                     y={barY}
                     width={w}
                     height={barH}
@@ -873,22 +1110,22 @@ export function GanttSplitView({
                   />
                   {fileSettings.bar3D && (
                     <rect
-                      x={geo.x1}
+                      x={dx1}
                       y={barY}
                       width={w}
                       height={barH}
                       rx={barR}
                       ry={barR}
                       fill="url(#gc-bar-normal-3d)"
-                      stroke="rgba(0,0,0,0.28)"
-                      strokeWidth={0.85}
+                      stroke={isActiveDrag ? tokens.accent : 'rgba(0,0,0,0.28)'}
+                      strokeWidth={isActiveDrag ? 1.6 : 0.85}
                     />
                   )}
                 </g>
 
                 {fileSettings.bar3D && w > 16 && (
                   <rect
-                    x={geo.x1 + 2}
+                    x={dx1 + 2}
                     y={barY + 1.4}
                     width={w - 4}
                     height={Math.max(4, barH * 0.33)}
@@ -901,7 +1138,7 @@ export function GanttSplitView({
 
                 {fileSettings.bar3D && (
                   <rect
-                    x={geo.x1 + 0.8}
+                    x={dx1 + 0.8}
                     y={barY + 0.8}
                     width={Math.max(1, w - 1.6)}
                     height={Math.max(1, barH - 1.6)}
@@ -916,7 +1153,7 @@ export function GanttSplitView({
 
                 {progW > 0 && (
                   <rect
-                    x={geo.x1 + 2}
+                    x={dx1 + 2}
                     y={barY + barH - Math.min(7.5, barH * 0.4)}
                     width={progW}
                     height={Math.min(4.8, barH * 0.28)}
@@ -928,8 +1165,99 @@ export function GanttSplitView({
                   />
                 )}
 
+                {/* Left-edge Resize Handle */}
+                <rect
+                  x={dx1 - 3}
+                  y={barY - 1}
+                  width={9}
+                  height={barH + 2}
+                  fill="transparent"
+                  style={{ cursor: 'ew-resize' }}
+                  onMouseDown={(e) => startBarDrag(e, 'resize_start')}
+                >
+                  <title>Drag left edge to adjust start &amp; duration (Shift for quarter-day)</title>
+                </rect>
+                {isHot && w >= 22 && (
+                  <line
+                    x1={dx1 + 3.5}
+                    y1={barY + 4.5}
+                    x2={dx1 + 3.5}
+                    y2={barY + barH - 4.5}
+                    stroke="rgba(255,255,255,0.75)"
+                    strokeWidth={1.6}
+                    strokeLinecap="round"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {/* Right-edge Resize Handle */}
+                <rect
+                  x={dx1 + w - 6}
+                  y={barY - 1}
+                  width={9}
+                  height={barH + 2}
+                  fill="transparent"
+                  style={{ cursor: 'ew-resize' }}
+                  onMouseDown={(e) => startBarDrag(e, 'resize_end')}
+                >
+                  <title>Drag right edge to resize duration (Shift for quarter-day)</title>
+                </rect>
+                {isHot && w >= 22 && (
+                  <line
+                    x1={dx1 + w - 3.5}
+                    y1={barY + 4.5}
+                    x2={dx1 + w - 3.5}
+                    y2={barY + barH - 4.5}
+                    stroke="rgba(255,255,255,0.75)"
+                    strokeWidth={1.6}
+                    strokeLinecap="round"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {/* Progress % Complete Drag Thumb */}
+                {isHot && fileSettings.showProgressOverlay && (
+                  <polygon
+                    points={`${progTipX},${barY + barH - 1} ${progTipX - 4.5},${barY + barH + 5} ${progTipX + 4.5},${barY + barH + 5}`}
+                    fill={tokens.surface}
+                    stroke={tokens.accent}
+                    strokeWidth={1.2}
+                    style={{ cursor: 'ew-resize' }}
+                    onMouseDown={(e) => startBarDrag(e, 'progress')}
+                  >
+                    <title>Drag to update % Complete (Shift for 1% steps)</title>
+                  </polygon>
+                )}
+
+                {/* Dedicated Link Connector Dot (preserves drag-to-link without conflicting with bar move/resize) */}
+                {isHot && !barDrag && (
+                  <circle
+                    cx={dx1 + w + 10}
+                    cy={geo.cy}
+                    r={4.2}
+                    fill={tokens.surface}
+                    stroke={tokens.accent}
+                    strokeWidth={1.6}
+                    style={{ cursor: 'crosshair' }}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      onSelectTask(task.id);
+                      setDragPredId(task.id);
+                      setDragPoint(toSvgCoords(e.clientX, e.clientY));
+                    }}
+                  >
+                    <title>Drag to link to a successor task</title>
+                  </circle>
+                )}
+
                 {rightLabel && (
-                  <text x={geo.x1 + w + 7} y={geo.cy + 4} fontSize={10.5} fill={tokens.muted}>
+                  <text
+                    x={dx1 + w + (isHot && !barDrag ? 19 : 7)}
+                    y={geo.cy + 4}
+                    fontSize={10.5}
+                    fill={tokens.muted}
+                    pointerEvents="none"
+                  >
                     {rightLabel}
                   </text>
                 )}
@@ -950,6 +1278,36 @@ export function GanttSplitView({
               pointerEvents="none"
             />
           )}
+
+          {/* Live Resize / Move / Progress Tooltip Pill */}
+          {barDrag && (() => {
+            const geo = barGeometry.get(barDrag.taskId);
+            if (!geo) return null;
+            const startLbl = fmtShortDate(project.startDate, barDrag.curStartDay, project.holidays, wt.workingWeekdays);
+            const finishLbl = fmtShortDate(project.startDate, barDrag.curFinishDay, project.holidays, wt.workingWeekdays);
+            const durLbl = formatDuration(barDrag.curDurationDays, fileSettings.durationUnit, wt);
+            const tipText =
+              barDrag.mode === 'progress'
+                ? `Progress: ${barDrag.curPercent}%`
+                : barDrag.mode === 'resize_end'
+                ? `Duration: ${durLbl} · Finish: ${finishLbl}`
+                : barDrag.mode === 'resize_start'
+                ? `Start: ${startLbl} · Duration: ${durLbl}`
+                : barDrag.milestone
+                ? `Milestone: ${startLbl}`
+                : `Start: ${startLbl} → Finish: ${finishLbl}`;
+            const tx = Math.max(12, Math.min(svgWidth - 210, barDrag.curStartDay * zoomPxPerDay + 12));
+            const ty = Math.max(HEADER_H + 6, geo.cy - barH / 2 - 26);
+            const tw = Math.max(120, tipText.length * 6.4 + 16);
+            return (
+              <g pointerEvents="none">
+                <rect x={tx} y={ty} width={tw} height={20} rx={4} fill={tokens.text} fillOpacity={0.92} />
+                <text x={tx + 8} y={ty + 13.5} fontSize={10.5} fontWeight={600} fill={tokens.surface}>
+                  {tipText}
+                </text>
+              </g>
+            );
+          })()}
         </svg>
       </div>
 
