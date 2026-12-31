@@ -164,6 +164,31 @@ class TimeBucket:
     is_weekend: bool = False
 
 
+DEFAULT_USAGE_DETAIL_ROWS: List[str] = ["work", "actual_work", "remaining_work"]
+
+USAGE_DETAIL_LABELS: Dict[str, str] = {
+    "work": "Work",
+    "actual_work": "Act. Work",
+    "remaining_work": "Rem. Work",
+}
+
+USAGE_DETAIL_FULL_LABELS: Dict[str, str] = {
+    "work": "Work",
+    "actual_work": "Actual Work",
+    "remaining_work": "Remaining Work",
+}
+
+
+def format_resource_id(resource_id: int) -> str:
+    """Format a resource ID with zero-padded 3-digit RES- prefix (e.g. RES-001)."""
+    return f"RES-{max(0, int(resource_id)):03d}"
+
+
+def format_task_id(task_id: int) -> str:
+    """Format a task ID as a plain integer string with no prefix."""
+    return str(int(task_id))
+
+
 @dataclass
 class UsageDetailRow:
     """Expandable child row representing a single task↔resource assignment."""
@@ -176,7 +201,15 @@ class UsageDetailRow:
     units: float
     contour: ContourType
     total_minutes: int
+    display_id: str = ""
+    actual_total_minutes: int = 0
+    remaining_total_minutes: int = 0
     bucket_minutes: List[int] = field(default_factory=list)
+    actual_bucket_minutes: List[int] = field(default_factory=list)
+    remaining_bucket_minutes: List[int] = field(default_factory=list)
+    bucket_iso_dates: List[List[str]] = field(default_factory=list)
+    bucket_can_edit_work: List[bool] = field(default_factory=list)
+    bucket_can_edit_remaining: List[bool] = field(default_factory=list)
     overallocated_buckets: List[bool] = field(default_factory=list)
 
 
@@ -192,7 +225,12 @@ class UsageParentRow:
     max_units: float
     resource_type: Optional[ResourceType]
     total_minutes: int
+    display_id: str = ""
+    actual_total_minutes: int = 0
+    remaining_total_minutes: int = 0
     bucket_minutes: List[int] = field(default_factory=list)
+    actual_bucket_minutes: List[int] = field(default_factory=list)
+    remaining_bucket_minutes: List[int] = field(default_factory=list)
     bucket_capacity_minutes: List[int] = field(default_factory=list)
     overallocated_buckets: List[bool] = field(default_factory=list)
     has_overallocation: bool = False
@@ -210,6 +248,10 @@ class TimePhasedGrid:
     grand_total_minutes: int
     bucket_totals_minutes: List[int]
     overallocated_cell_count: int
+    grand_actual_minutes: int = 0
+    grand_remaining_minutes: int = 0
+    bucket_actual_totals_minutes: List[int] = field(default_factory=list)
+    bucket_remaining_totals_minutes: List[int] = field(default_factory=list)
 
 
 def _iso_week_start(d: date) -> date:
@@ -379,6 +421,137 @@ def _distribute_assignment_daily(
     return total_work, {days[i]: allocated[i] for i in range(len(days)) if allocated[i] > 0}
 
 
+def _compute_daily_assignment_plan(
+    task: Task,
+    asn: Assignment,
+    cal: Calendar,
+) -> Tuple[int, int, int, Dict[date, int], Dict[date, int], Dict[date, int]]:
+    """Compute (work, actual, remaining) totals and per-day integer-minute maps.
+
+    Defaults split chronologically from ``task.percent_complete``, then applies any
+    explicit per-day overrides stored on ``asn.actual_work_by_day`` or
+    ``asn.remaining_work_by_day``.
+    """
+    base_total, base_work_map = _distribute_assignment_daily(task, asn, cal)
+    override_actual = {
+        date.fromisoformat(k): max(0, int(v))
+        for k, v in (asn.actual_work_by_day or {}).items()
+    }
+    override_rem = {
+        date.fromisoformat(k): max(0, int(v))
+        for k, v in (asn.remaining_work_by_day or {}).items()
+    }
+    all_days = sorted(set(base_work_map.keys()) | set(override_actual.keys()) | set(override_rem.keys()))
+    if not all_days:
+        return 0, 0, 0, {}, {}, {}
+
+    pct = max(0.0, min(100.0, float(task.percent_complete)))
+    target_actual_total = int(round(base_total * (pct / 100.0)))
+
+    work_by_day: Dict[date, int] = {}
+    actual_by_day: Dict[date, int] = {}
+    rem_by_day: Dict[date, int] = {}
+
+    rem_actual_budget = target_actual_total
+    for d in all_days:
+        base_w = base_work_map.get(d, 0)
+        if d in override_actual:
+            act = override_actual[d]
+            rem_actual_budget = max(0, rem_actual_budget - min(base_w, act))
+        else:
+            act = min(base_w, rem_actual_budget)
+            rem_actual_budget -= act
+
+        if d in override_rem:
+            rem = override_rem[d]
+        else:
+            rem = max(0, base_w - act)
+
+        tot = act + rem
+        if tot > 0 or d in override_actual or d in override_rem:
+            work_by_day[d] = tot
+            actual_by_day[d] = act
+            rem_by_day[d] = rem
+
+    return (
+        sum(work_by_day.values()),
+        sum(actual_by_day.values()),
+        sum(rem_by_day.values()),
+        work_by_day,
+        actual_by_day,
+        rem_by_day,
+    )
+
+
+def apply_assignment_bucket_work_edit(
+    project: Project,
+    assignment_id: int,
+    target_iso_dates: List[str],
+    field_name: str,
+    new_hours: float,
+) -> Optional[Tuple[int, Dict[str, int], int]]:
+    """Edit Work or Remaining Work for an assignment across one or more ISO dates.
+
+    Returns ``(task_id, new_remaining_work_by_day, new_task_percent_complete)`` or
+    ``None`` when the edit is not permitted (e.g., editing strictly completed Work).
+    """
+    if field_name not in ("work", "remaining_work") or not target_iso_dates:
+        return None
+    asn = next((a for a in project.assignments if a.id == assignment_id), None)
+    if asn is None:
+        return None
+    task = project.get_task(asn.task_id)
+    if task is None or task.summary or task.milestone:
+        return None
+
+    scheduler = Scheduler(project)
+    cal = scheduler.calendar_for_task(task)
+    _, _, _, work_map, actual_map, rem_map = _compute_daily_assignment_plan(task, asn, cal)
+
+    target_dates = [date.fromisoformat(s) for s in target_iso_dates]
+    cur_actual_sum = sum(actual_map.get(d, 0) for d in target_dates)
+    cur_rem_sum = sum(rem_map.get(d, 0) for d in target_dates)
+
+    # Strictly completed cells cannot have Work edited
+    if field_name == "work" and cur_actual_sum > 0 and cur_rem_sum == 0:
+        return None
+
+    new_total_mins = max(0, int(round(max(0.0, float(new_hours)) * 60.0)))
+    if field_name == "work":
+        target_rem_mins = max(0, new_total_mins - cur_actual_sum)
+    else:
+        target_rem_mins = new_total_mins
+
+    # Weight distribution across target days: existing remaining -> existing work -> equal
+    weights = [float(rem_map.get(d, 0)) for d in target_dates]
+    if sum(weights) <= 0:
+        weights = [float(work_map.get(d, 0)) for d in target_dates]
+    if sum(weights) <= 0:
+        weights = [1.0] * len(target_dates)
+
+    distributed = _allocate_integer_minutes(target_rem_mins, weights)
+    next_rem_overrides = dict(asn.remaining_work_by_day or {})
+    for d, mins in zip(target_dates, distributed):
+        next_rem_overrides[d.isoformat()] = max(0, int(mins))
+
+    # Temporarily evaluate new task percent_complete across all assignments on this task
+    old_overrides = asn.remaining_work_by_day
+    asn.remaining_work_by_day = next_rem_overrides
+    try:
+        total_w = 0
+        total_a = 0
+        for ta in project.task_assignments(task.id):
+            tw, tact, _, _, _, _ = _compute_daily_assignment_plan(task, ta, cal)
+            total_w += tw
+            total_a += tact
+        new_pct = int(round((total_a / total_w) * 100.0)) if total_w > 0 else int(task.percent_complete)
+        new_pct = max(0, min(100, new_pct))
+    finally:
+        asn.remaining_work_by_day = old_overrides
+
+    return task.id, next_rem_overrides, new_pct
+
+
 def _resource_calendar(project: Project, res: Resource, base_cal: Calendar) -> Calendar:
     cal = project.calendars.get(res.calendar_id)
     if isinstance(cal, Calendar):
@@ -454,19 +627,31 @@ def build_timephased_grid(
             grand_total_minutes=0,
             bucket_totals_minutes=[],
             overallocated_cell_count=0,
+            grand_actual_minutes=0,
+            grand_remaining_minutes=0,
+            bucket_actual_totals_minutes=[],
+            bucket_remaining_totals_minutes=[],
         )
 
     buckets = generate_buckets(start_d, end_d, timescale)
     bucket_idx_by_key: Dict[str, int] = {b.key: idx for idx, b in enumerate(buckets)}
     num_buckets = len(buckets)
 
-    # Precompute daily/bucket work allocations for every valid assignment
+    # Precompute daily/bucket work, actual work, and remaining work allocations
     task_map: Dict[int, Task] = {t.id: t for t in project.tasks}
     res_map: Dict[int, Resource] = {r.id: r for r in project.resources}
 
     asn_buckets: Dict[int, List[int]] = {}
+    asn_actual_buckets: Dict[int, List[int]] = {}
+    asn_rem_buckets: Dict[int, List[int]] = {}
+    asn_iso_dates: Dict[int, List[List[str]]] = {}
     asn_totals: Dict[int, int] = {}
+    asn_actual_totals: Dict[int, int] = {}
+    asn_rem_totals: Dict[int, int] = {}
+
     res_bucket_totals: Dict[int, List[int]] = defaultdict(lambda: [0] * num_buckets)
+    res_bucket_actual: Dict[int, List[int]] = defaultdict(lambda: [0] * num_buckets)
+    res_bucket_rem: Dict[int, List[int]] = defaultdict(lambda: [0] * num_buckets)
     res_bucket_cap: Dict[int, List[int]] = {}
     res_bucket_over: Dict[int, List[bool]] = {}
 
@@ -490,15 +675,32 @@ def build_timephased_grid(
         if task is None or res is None:
             continue
         t_cal = scheduler.calendar_for_task(task)
-        total_work, daily_map = _distribute_assignment_daily(task, asn, t_cal)
-        b_mins = [0] * num_buckets
-        for day, mins in daily_map.items():
+        tot_w, tot_a, tot_r, work_map, actual_map, rem_map = _compute_daily_assignment_plan(
+            task, asn, t_cal
+        )
+        b_w = [0] * num_buckets
+        b_a = [0] * num_buckets
+        b_r = [0] * num_buckets
+        b_dates: List[List[str]] = [[] for _ in range(num_buckets)]
+        for day, mins in work_map.items():
             idx = bucket_idx_by_key.get(_bucket_key_for_day(day, timescale))
             if idx is not None:
-                b_mins[idx] += mins
+                a_m = actual_map.get(day, 0)
+                r_m = rem_map.get(day, 0)
+                b_w[idx] += mins
+                b_a[idx] += a_m
+                b_r[idx] += r_m
+                b_dates[idx].append(day.isoformat())
                 res_bucket_totals[res.id][idx] += mins
-        asn_buckets[asn.id] = b_mins
-        asn_totals[asn.id] = total_work
+                res_bucket_actual[res.id][idx] += a_m
+                res_bucket_rem[res.id][idx] += r_m
+        asn_buckets[asn.id] = b_w
+        asn_actual_buckets[asn.id] = b_a
+        asn_rem_buckets[asn.id] = b_r
+        asn_iso_dates[asn.id] = b_dates
+        asn_totals[asn.id] = tot_w
+        asn_actual_totals[asn.id] = tot_a
+        asn_rem_totals[asn.id] = tot_r
 
     for res in project.resources:
         totals = res_bucket_totals[res.id]
@@ -512,12 +714,28 @@ def build_timephased_grid(
 
     rows: List[UsageParentRow] = []
     bucket_totals = [0] * num_buckets
+    bucket_actual_totals = [0] * num_buckets
+    bucket_rem_totals = [0] * num_buckets
     grand_total = 0
+    grand_actual = 0
+    grand_rem = 0
     over_cell_count = 0
+
+    def _edit_flags(b_a: List[int], b_r: List[int], b_dates: List[List[str]]) -> Tuple[List[bool], List[bool]]:
+        can_rem: List[bool] = []
+        can_work: List[bool] = []
+        for i in range(num_buckets):
+            has_days = len(b_dates[i]) > 0
+            can_rem.append(has_days)
+            is_strictly_done = b_a[i] > 0 and b_r[i] == 0
+            can_work.append(has_days and not is_strictly_done)
+        return can_work, can_rem
 
     if mode == "resource":
         for res in project.resources:
             totals = list(res_bucket_totals[res.id])
+            actuals = list(res_bucket_actual[res.id])
+            rems = list(res_bucket_rem[res.id])
             caps = list(res_bucket_cap[res.id])
             overs = list(res_bucket_over[res.id])
             has_over = any(overs)
@@ -530,6 +748,10 @@ def build_timephased_grid(
                 if task is None or asn.id not in asn_buckets:
                     continue
                 b_mins = list(asn_buckets[asn.id])
+                b_act = list(asn_actual_buckets[asn.id])
+                b_rem = list(asn_rem_buckets[asn.id])
+                b_dates = [list(ds) for ds in asn_iso_dates[asn.id]]
+                can_work, can_rem = _edit_flags(b_act, b_rem, b_dates)
                 child_over = [overs[i] and b_mins[i] > 0 for i in range(num_buckets)]
                 children.append(
                     UsageDetailRow(
@@ -541,15 +763,29 @@ def build_timephased_grid(
                         units=asn.units,
                         contour=asn.contour,
                         total_minutes=asn_totals[asn.id],
+                        display_id=format_task_id(task.id),
+                        actual_total_minutes=asn_actual_totals[asn.id],
+                        remaining_total_minutes=asn_rem_totals[asn.id],
                         bucket_minutes=b_mins,
+                        actual_bucket_minutes=b_act,
+                        remaining_bucket_minutes=b_rem,
+                        bucket_iso_dates=b_dates,
+                        bucket_can_edit_work=can_work,
+                        bucket_can_edit_remaining=can_rem,
                         overallocated_buckets=child_over,
                     )
                 )
 
             res_total = sum(totals)
+            res_actual = sum(actuals)
+            res_rem = sum(rems)
             grand_total += res_total
+            grand_actual += res_actual
+            grand_rem += res_rem
             for i in range(num_buckets):
                 bucket_totals[i] += totals[i]
+                bucket_actual_totals[i] += actuals[i]
+                bucket_rem_totals[i] += rems[i]
                 if overs[i]:
                     over_cell_count += 1
 
@@ -566,7 +802,12 @@ def build_timephased_grid(
                     max_units=res.max_units,
                     resource_type=res.resource_type,
                     total_minutes=res_total,
+                    display_id=format_resource_id(res.id),
+                    actual_total_minutes=res_actual,
+                    remaining_total_minutes=res_rem,
                     bucket_minutes=totals,
+                    actual_bucket_minutes=actuals,
+                    remaining_bucket_minutes=rems,
                     bucket_capacity_minutes=caps,
                     overallocated_buckets=overs,
                     has_overallocation=has_over,
@@ -580,21 +821,33 @@ def build_timephased_grid(
                 continue
             children = []
             t_bucket_mins = [0] * num_buckets
+            t_bucket_act = [0] * num_buckets
+            t_bucket_rem = [0] * num_buckets
             t_bucket_overs = [False] * num_buckets
             t_total = 0
+            t_actual = 0
+            t_rem = 0
 
             for asn in project.task_assignments(task.id):
                 res = res_map.get(asn.resource_id)
                 if res is None or asn.id not in asn_buckets:
                     continue
                 b_mins = list(asn_buckets[asn.id])
+                b_act = list(asn_actual_buckets[asn.id])
+                b_rem = list(asn_rem_buckets[asn.id])
+                b_dates = [list(ds) for ds in asn_iso_dates[asn.id]]
+                can_work, can_rem = _edit_flags(b_act, b_rem, b_dates)
                 r_overs = res_bucket_over.get(res.id, [False] * num_buckets)
                 child_over = [r_overs[i] and b_mins[i] > 0 for i in range(num_buckets)]
                 for i in range(num_buckets):
                     t_bucket_mins[i] += b_mins[i]
+                    t_bucket_act[i] += b_act[i]
+                    t_bucket_rem[i] += b_rem[i]
                     if child_over[i]:
                         t_bucket_overs[i] = True
                 t_total += asn_totals[asn.id]
+                t_actual += asn_actual_totals[asn.id]
+                t_rem += asn_rem_totals[asn.id]
                 children.append(
                     UsageDetailRow(
                         assignment_id=asn.id,
@@ -605,7 +858,15 @@ def build_timephased_grid(
                         units=asn.units,
                         contour=asn.contour,
                         total_minutes=asn_totals[asn.id],
+                        display_id=format_resource_id(res.id),
+                        actual_total_minutes=asn_actual_totals[asn.id],
+                        remaining_total_minutes=asn_rem_totals[asn.id],
                         bucket_minutes=b_mins,
+                        actual_bucket_minutes=b_act,
+                        remaining_bucket_minutes=b_rem,
+                        bucket_iso_dates=b_dates,
+                        bucket_can_edit_work=can_work,
+                        bucket_can_edit_remaining=can_rem,
                         overallocated_buckets=child_over,
                     )
                 )
@@ -615,8 +876,12 @@ def build_timephased_grid(
                 continue
 
             grand_total += t_total
+            grand_actual += t_actual
+            grand_rem += t_rem
             for i in range(num_buckets):
                 bucket_totals[i] += t_bucket_mins[i]
+                bucket_actual_totals[i] += t_bucket_act[i]
+                bucket_rem_totals[i] += t_bucket_rem[i]
                 if t_bucket_overs[i]:
                     over_cell_count += 1
 
@@ -637,7 +902,12 @@ def build_timephased_grid(
                     max_units=1.0,
                     resource_type=None,
                     total_minutes=t_total,
+                    display_id=format_task_id(task.id),
+                    actual_total_minutes=t_actual,
+                    remaining_total_minutes=t_rem,
                     bucket_minutes=t_bucket_mins,
+                    actual_bucket_minutes=t_bucket_act,
+                    remaining_bucket_minutes=t_bucket_rem,
                     bucket_capacity_minutes=[0] * num_buckets,
                     overallocated_buckets=t_bucket_overs,
                     has_overallocation=has_over,
@@ -653,14 +923,34 @@ def build_timephased_grid(
         grand_total_minutes=grand_total,
         bucket_totals_minutes=bucket_totals,
         overallocated_cell_count=over_cell_count,
+        grand_actual_minutes=grand_actual,
+        grand_remaining_minutes=grand_rem,
+        bucket_actual_totals_minutes=bucket_actual_totals,
+        bucket_remaining_totals_minutes=bucket_rem_totals,
     )
 
 
-def export_usage_csv(grid: TimePhasedGrid, date_format: Optional[str] = None) -> str:
-    """Serialize a TimePhasedGrid to RFC-4180 CSV text."""
+def _metric_values(obj, metric: str) -> Tuple[int, List[int]]:
+    if metric == "actual_work":
+        return obj.actual_total_minutes, obj.actual_bucket_minutes
+    if metric == "remaining_work":
+        return obj.remaining_total_minutes, obj.remaining_bucket_minutes
+    return obj.total_minutes, obj.bucket_minutes
+
+
+def export_usage_csv(
+    grid: TimePhasedGrid,
+    date_format: Optional[str] = None,
+    detail_rows: Optional[List[str]] = None,
+) -> str:
+    """Serialize a TimePhasedGrid to RFC-4180 CSV text including IDs and selected metrics."""
+    active_metrics = [
+        m for m in (detail_rows or DEFAULT_USAGE_DETAIL_ROWS) if m in USAGE_DETAIL_LABELS
+    ] or list(DEFAULT_USAGE_DETAIL_ROWS)
+
     buf = io.StringIO()
     writer = csv.writer(buf)
-    header = ["Row Type", "Code", "Name", "Detail", "Total (h)"]
+    header = ["ID", "Row Type", "Name", "Metric", "Info", "Total (h)"]
     for b in grid.buckets:
         col_title = format_bucket_header(b, grid.timescale, date_format).replace("\n", " ")
         header.append(col_title)
@@ -668,33 +958,53 @@ def export_usage_csv(grid: TimePhasedGrid, date_format: Optional[str] = None) ->
 
     for parent in grid.rows:
         p_label = "Resource" if parent.kind == "resource" else "Task"
-        p_row = [
-            p_label,
-            parent.code,
-            parent.name,
-            parent.subtitle,
-            f"{parent.total_minutes / 60.0:.2f}",
-        ] + [f"{m / 60.0:.2f}" if m > 0 else "" for m in parent.bucket_minutes]
-        writer.writerow(p_row)
+        for metric in active_metrics:
+            total_m, b_vals = _metric_values(parent, metric)
+            writer.writerow(
+                [
+                    parent.display_id,
+                    p_label,
+                    parent.name,
+                    USAGE_DETAIL_FULL_LABELS[metric],
+                    parent.subtitle,
+                    f"{total_m / 60.0:.2f}",
+                ]
+                + [f"{m / 60.0:.2f}" if m > 0 else "" for m in b_vals]
+            )
 
         for child in parent.children:
             c_name = child.task_name if parent.kind == "resource" else child.resource_name
             c_detail = f"{int(round(child.units * 100))}% ({child.contour.value})"
-            c_row = [
-                "Assignment",
-                str(child.task_id if parent.kind == "resource" else child.resource_id),
-                f"  {c_name}",
-                c_detail,
-                f"{child.total_minutes / 60.0:.2f}",
-            ] + [f"{m / 60.0:.2f}" if m > 0 else "" for m in child.bucket_minutes]
-            writer.writerow(c_row)
+            for metric in active_metrics:
+                total_m, b_vals = _metric_values(child, metric)
+                writer.writerow(
+                    [
+                        child.display_id,
+                        "Assignment",
+                        f"  {c_name}",
+                        USAGE_DETAIL_FULL_LABELS[metric],
+                        c_detail,
+                        f"{total_m / 60.0:.2f}",
+                    ]
+                    + [f"{m / 60.0:.2f}" if m > 0 else "" for m in b_vals]
+                )
 
-    total_row = [
-        "Total",
-        "",
-        "Grand Total",
-        "",
-        f"{grid.grand_total_minutes / 60.0:.2f}",
-    ] + [f"{m / 60.0:.2f}" if m > 0 else "" for m in grid.bucket_totals_minutes]
-    writer.writerow(total_row)
+    for metric in active_metrics:
+        if metric == "actual_work":
+            gt, gb = grid.grand_actual_minutes, grid.bucket_actual_totals_minutes
+        elif metric == "remaining_work":
+            gt, gb = grid.grand_remaining_minutes, grid.bucket_remaining_totals_minutes
+        else:
+            gt, gb = grid.grand_total_minutes, grid.bucket_totals_minutes
+        writer.writerow(
+            [
+                "",
+                "Total",
+                "Grand Total",
+                USAGE_DETAIL_FULL_LABELS[metric],
+                "",
+                f"{gt / 60.0:.2f}",
+            ]
+            + [f"{m / 60.0:.2f}" if m > 0 else "" for m in gb]
+        )
     return buf.getvalue()

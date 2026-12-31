@@ -444,3 +444,42 @@ class RemoveAssignmentCommand(Command):
         if task is not None:
             project.recalculate_task_effort(task)
 
+
+class EditAssignmentWorkCommand(Command):
+    """Undoable edit for an assignment's remaining_work_by_day and synced task % complete."""
+
+    def __init__(
+        self,
+        assignment_id: int,
+        task_id: int,
+        new_remaining_by_day: dict[str, int],
+        new_percent_complete: int,
+        label: str = "Edit usage work",
+    ) -> None:
+        self.assignment_id = assignment_id
+        self.task_id = task_id
+        self.new_remaining_by_day = dict(new_remaining_by_day)
+        self.new_percent_complete = int(new_percent_complete)
+        self._old_remaining_by_day: dict[str, int] = {}
+        self._old_percent_complete: int = 0
+        self.description = label
+
+    def execute(self, project: Project) -> None:
+        asn = next((a for a in project.assignments if a.id == self.assignment_id), None)
+        task = project.get_task(self.task_id)
+        if asn is not None:
+            self._old_remaining_by_day = dict(asn.remaining_work_by_day or {})
+            asn.remaining_work_by_day = dict(self.new_remaining_by_day)
+        if task is not None:
+            self._old_percent_complete = int(task.percent_complete)
+            task.percent_complete = self.new_percent_complete
+
+    def undo(self, project: Project) -> None:
+        asn = next((a for a in project.assignments if a.id == self.assignment_id), None)
+        task = project.get_task(self.task_id)
+        if asn is not None:
+            asn.remaining_work_by_day = dict(self._old_remaining_by_day)
+        if task is not None:
+            task.percent_complete = self._old_percent_complete
+
+

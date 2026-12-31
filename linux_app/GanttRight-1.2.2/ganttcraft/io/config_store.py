@@ -159,6 +159,10 @@ class AppConfig:
         }
     )
     usage_left_col_widths: List[int] = field(default_factory=lambda: [220, 72, 128])
+    usage_left_col_widths_5: List[int] = field(default_factory=lambda: [74, 210, 82, 72, 128])
+    usage_detail_rows: List[str] = field(
+        default_factory=lambda: ["work", "actual_work", "remaining_work"]
+    )
     table_hidden_columns: Dict[str, List[str]] = field(default_factory=dict)
 
 
@@ -553,6 +557,18 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             usage_widths = [max(44, min(600, int(w))) for w in raw_widths]
         else:
             usage_widths = [220, 72, 128]
+        raw_widths_5 = raw.get("usage_left_col_widths_5")
+        if isinstance(raw_widths_5, list) and len(raw_widths_5) == 5:
+            usage_widths_5 = [max(44, min(600, int(w))) for w in raw_widths_5]
+        else:
+            usage_widths_5 = [74, 210, 82, 72, 128]
+        valid_detail_rows = ["work", "actual_work", "remaining_work"]
+        raw_details = raw.get("usage_detail_rows")
+        if isinstance(raw_details, list):
+            parsed_details = [f for f in valid_detail_rows if f in raw_details]
+            usage_detail_rows = parsed_details if parsed_details else list(valid_detail_rows)
+        else:
+            usage_detail_rows = list(valid_detail_rows)
         raw_hidden = raw.get("table_hidden_columns")
         table_hidden: Dict[str, List[str]] = {}
         if isinstance(raw_hidden, dict):
@@ -571,6 +587,8 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             usage_timescale=usage_ts,
             usage_date_formats=usage_fmts,
             usage_left_col_widths=usage_widths,
+            usage_left_col_widths_5=usage_widths_5,
+            usage_detail_rows=usage_detail_rows,
             table_hidden_columns=table_hidden,
         )
     except (OSError, ValueError, KeyError, TypeError):

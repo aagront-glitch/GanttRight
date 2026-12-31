@@ -8,6 +8,7 @@ import type {
   ProjectData,
   ResourceItem,
   ThemeTokens,
+  UsageDetailField,
   ViewId,
 } from '../../ganttcraft/types';
 import { UsageGridView } from './UsageGridView';
@@ -21,16 +22,25 @@ interface OtherViewsProps {
   workingWeekdays: number[];
   usageTimescale: UsageTimeScale;
   usageDateFormats: Record<UsageTimeScale, string>;
-  usageLeftColWidths: [number, number, number];
+  usageLeftColWidths: [number, number, number, number, number];
+  usageDetailRows: UsageDetailField[];
   tableHiddenColumns?: Partial<Record<'resources' | 'wbs' | 'resource_usage' | 'task_usage', string[]>>;
   usageExpandSignal?: { kind: 'expand' | 'collapse'; seq: number } | null;
   onUsageTimescaleChange: (scale: UsageTimeScale) => void;
   onUsageDateFormatChange: (scale: UsageTimeScale, fmt: string) => void;
-  onUsageLeftColWidthsChange: (widths: [number, number, number]) => void;
+  onUsageLeftColWidthsChange: (widths: [number, number, number, number, number]) => void;
+  onUsageDetailRowsChange: (rows: UsageDetailField[]) => void;
+  onEditUsageBucketWork: (
+    assignmentId: number,
+    targetIsoDates: string[],
+    field: 'work' | 'remaining_work',
+    newHours: number
+  ) => void;
   onEditResource: (id: number, patch: Partial<ResourceItem>) => void;
   onAddResource: () => void;
   onDeleteResource: (id: number) => void;
   onSelectTaskForGantt: (id: number) => void;
+  onOpenTaskDetails: (id: number) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -44,15 +54,19 @@ export function OtherViews({
   usageTimescale,
   usageDateFormats,
   usageLeftColWidths,
+  usageDetailRows,
   tableHiddenColumns,
   usageExpandSignal,
   onUsageTimescaleChange,
   onUsageDateFormatChange,
   onUsageLeftColWidthsChange,
+  onUsageDetailRowsChange,
+  onEditUsageBucketWork,
   onEditResource,
   onAddResource,
   onDeleteResource,
   onSelectTaskForGantt,
+  onOpenTaskDetails,
   onNotify,
 }: OtherViewsProps) {
   if (view === 'network') {
@@ -276,12 +290,15 @@ export function OtherViews({
         timescale={usageTimescale}
         dateFormats={usageDateFormats}
         leftColWidths={usageLeftColWidths}
+        detailRows={usageDetailRows}
         hiddenLeftCols={tableHiddenColumns?.[view] ?? []}
         expandSignal={usageExpandSignal}
         onTimescaleChange={onUsageTimescaleChange}
         onDateFormatChange={onUsageDateFormatChange}
         onLeftColWidthsChange={onUsageLeftColWidthsChange}
-        onSelectTask={onSelectTaskForGantt}
+        onDetailRowsChange={onUsageDetailRowsChange}
+        onEditBucketWork={onEditUsageBucketWork}
+        onOpenTaskDetails={onOpenTaskDetails}
         onNotify={onNotify}
       />
     );

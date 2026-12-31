@@ -245,6 +245,7 @@ export interface TaskItem {
   outlineLevel: number;
   milestone: boolean;
   summary: boolean;
+  effortDriven?: boolean;
   scheduleMode: ScheduleMode;
   constraintType: ConstraintType;
   constraintDate?: string; // YYYY-MM-DD
@@ -288,6 +289,18 @@ export interface AssignmentItem {
   resourceId: number;
   units: number; // 1.0 == 100%
   contour: ContourType;
+  actualWorkByDay?: Record<string, number>; // ISO date -> integer minutes
+  remainingWorkByDay?: Record<string, number>; // ISO date -> integer minutes
+}
+
+export type UsageDetailField = 'work' | 'actual_work' | 'remaining_work';
+
+export function formatResourceId(id: number): string {
+  return `RES-${String(Math.max(0, Math.floor(id))).padStart(3, '0')}`;
+}
+
+export function formatTaskId(id: number): string {
+  return String(Math.max(0, Math.floor(id)));
 }
 
 export interface BaselineTaskSnapshot {
@@ -376,6 +389,8 @@ export interface AppSettings {
   usageTimescale?: 'day' | 'week' | 'month';
   usageDateFormats?: Record<'day' | 'week' | 'month', string>;
   usageLeftColWidths?: [number, number, number];
+  usageDetailRows?: UsageDetailField[];
+  usageLeftColWidths5?: [number, number, number, number, number];
   tableHiddenColumns?: Partial<Record<'resources' | 'wbs' | 'resource_usage' | 'task_usage', string[]>>;
 }
 

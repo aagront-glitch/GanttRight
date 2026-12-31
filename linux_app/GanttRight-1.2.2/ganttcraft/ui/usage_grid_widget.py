@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional, Set, Tuple
 
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -27,6 +28,9 @@ from PyQt6.QtWidgets import (
 from ..core.models import Project, ResourceType
 from ..core.timephased import (
     DEFAULT_DATE_FORMATS,
+    DEFAULT_USAGE_DETAIL_ROWS,
+    USAGE_DETAIL_FULL_LABELS,
+    USAGE_DETAIL_LABELS,
     TimePhasedGrid,
     TimeScale,
     UsageDetailRow,
@@ -43,17 +47,39 @@ from ..core.timephased import (
 from .themes import get_palette
 
 
+_NUM_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*h?\s*$", re.IGNORECASE)
+
+
+def _metric_total(obj, metric: str) -> int:
+    if metric == "actual_work":
+        return obj.actual_total_minutes
+    if metric == "remaining_work":
+        return obj.remaining_total_minutes
+    return obj.total_minutes
+
+
+def _metric_buckets(obj, metric: str) -> List[int]:
+    if metric == "actual_work":
+        return obj.actual_bucket_minutes
+    if metric == "remaining_work":
+        return obj.remaining_bucket_minutes
+    return obj.bucket_minutes
+
+
 class TimePhasedUsageWidget(QWidget):
-    """Synchronized tree + time-phased spreadsheet for Resource Usage or Task Usage."""
+    """Synchronized 5-column tree + editable time-phased spreadsheet for Usage views."""
 
     task_selected = pyqtSignal(int)
     export_csv_requested = pyqtSignal(str, str)  # (suggested_filename, csv_content)
     timescale_changed = pyqtSignal(str)
     date_format_changed = pyqtSignal(str)
     left_col_widths_changed = pyqtSignal(list)
+    detail_rows_changed = pyqtSignal(list)
+    bucket_work_edited = pyqtSignal(int, list, str, float)  # (asn_id, iso_dates, field, new_hours)
 
     HEADER_HEIGHT = 42
-    ROW_HEIGHT = 28
+    ROW_HEIGHT = 24
+    DEFAULT_LEFT_WIDTHS = [74, 210, 82, 72, 128]
 
     _SCALE_ORDER = [TimeScale.MONTH, TimeScale.WEEK, TimeScale.DAY]
 
@@ -65,6 +91,7 @@ class TimePhasedUsageWidget(QWidget):
         initial_timescale: str = "day",
         initial_date_formats: Optional[Dict[str, str]] = None,
         initial_left_widths: Optional[List[int]] = None,
+        initial_detail_rows: Optional[List[str]] = None,
     ) -> None:
         super().__init__()
         if mode not in ("resource", "task"):
@@ -84,11 +111,14 @@ class TimePhasedUsageWidget(QWidget):
             )
             for ts in TimeScale
         }
-        self._left_col_widths: List[int] = (
-            [max(44, min(600, int(w))) for w in initial_left_widths]
-            if (initial_left_widths and len(initial_left_widths) == 3)
-            else [220, 72, 128]
-        )
+        if initial_left_widths and len(initial_left_widths) == 5:
+            self._left_col_widths = [max(44, min(600, int(w))) for w in initial_left_widths]
+        else:
+            self._left_col_widths = list(self.DEFAULT_LEFT_WIDTHS)
+        sanitized_details = [
+            f for f in DEFAULT_USAGE_DETAIL_ROWS if f in (initial_detail_rows or DEFAULT_USAGE_DETAIL_ROWS)
+        ]
+        self._detail_rows: List[str] = sanitized_details or list(DEFAULT_USAGE_DETAIL_ROWS)
         self.overallocated_only: bool = False
         self.display_mode: str = "hours"  # "hours" | "units"
         self._expanded_ids: Set[int] = set()
@@ -96,8 +126,9 @@ class TimePhasedUsageWidget(QWidget):
         self._syncing_scroll = False
         self._suppress_tree_signals = False
         self._suppress_header_resize = False
+        self._suppress_cell_changed = False
         self._grid_data: Optional[TimePhasedGrid] = None
-        self._row_refs: List[Tuple[str, object]] = []  # ("parent"|"child"|"total", obj)
+        self._row_refs: List[Tuple[str, object, str]] = []  # (kind, obj, metric)
 
         self._build_ui()
         self.apply_theme(theme)
@@ -110,7 +141,7 @@ class TimePhasedUsageWidget(QWidget):
 
         # Compact toolbar strip
         self.toolbar = QFrame()
-        self.toolbar.setFixedHeight(40)
+        self.toolbar.setMinimumHeight(40)
         tb = QHBoxLayout(self.toolbar)
         tb.setContentsMargins(12, 4, 12, 4)
         tb.setSpacing(8)
@@ -128,6 +159,16 @@ class TimePhasedUsageWidget(QWidget):
 
         tb.addStretch(1)
 
+        det_lbl = QLabel("Details:")
+        tb.addWidget(det_lbl)
+        self._detail_checks: Dict[str, QCheckBox] = {}
+        for key in DEFAULT_USAGE_DETAIL_ROWS:
+            cb = QCheckBox(USAGE_DETAIL_FULL_LABELS[key])
+            cb.setChecked(key in self._detail_rows)
+            cb.toggled.connect(lambda checked, k=key: self._on_detail_toggled(k, checked))
+            self._detail_checks[key] = cb
+            tb.addWidget(cb)
+
         scale_lbl = QLabel("View by:")
         tb.addWidget(scale_lbl)
         self.scale_combo = QComboBox()
@@ -143,7 +184,7 @@ class TimePhasedUsageWidget(QWidget):
         fmt_lbl = QLabel("Date format:")
         tb.addWidget(fmt_lbl)
         self.date_fmt_combo = QComboBox()
-        self.date_fmt_combo.setMinimumWidth(124)
+        self.date_fmt_combo.setMinimumWidth(116)
         self._populate_date_format_combo()
         self.date_fmt_combo.currentIndexChanged.connect(self._on_date_format_changed)
         tb.addWidget(self.date_fmt_combo)
@@ -157,7 +198,7 @@ class TimePhasedUsageWidget(QWidget):
         else:
             self.unit_combo = None
 
-        self.over_check = QCheckBox("Overallocated Only")
+        self.over_check = QCheckBox("Overallocated")
         self.over_check.toggled.connect(self._on_overallocated_toggled)
         tb.addWidget(self.over_check)
 
@@ -178,7 +219,7 @@ class TimePhasedUsageWidget(QWidget):
 
         root.addWidget(self.toolbar)
 
-        # Empty-state banner (shown when project has no applicable rows)
+        # Empty-state banner
         self.empty_label = QLabel("")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setWordWrap(True)
@@ -186,51 +227,60 @@ class TimePhasedUsageWidget(QWidget):
         self.empty_label.setVisible(False)
         root.addWidget(self.empty_label, 1)
 
-        # Synchronized splitter: left hierarchy tree <-> right time-phased table
+        # Synchronized splitter: 5-column left hierarchy tree <-> right editable time-phased table
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
 
         self.tree = QTreeWidget()
         self.tree.setFrameShape(QFrame.Shape.NoFrame)
-        self.tree.setAlternatingRowColors(True)
+        self.tree.setAlternatingRowColors(False)
         self.tree.setUniformRowHeights(True)
         self.tree.setRootIsDecorated(True)
-        self.tree.setIndentation(16)
+        self.tree.setIndentation(14)
         self.tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.tree.setHeaderLabels(
-            ["Resource / Task" if self.mode == "resource" else "Task / Resource", "Work", "Info"]
+            [
+                "ID",
+                "Resource / Task" if self.mode == "resource" else "Task / Resource",
+                "Details",
+                "Total",
+                "Info",
+            ]
         )
         hdr = self.tree.header()
         hdr.setFixedHeight(self.HEADER_HEIGHT)
         hdr.setStretchLastSection(False)
         hdr.setMinimumSectionSize(44)
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        for c in range(5):
+            hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
         self._apply_left_col_widths()
         hdr.sectionResized.connect(self._on_left_col_resized)
         self.tree.itemExpanded.connect(self._on_item_expanded)
         self.tree.itemCollapsed.connect(self._on_item_collapsed)
-        self.tree.currentItemChanged.connect(self._on_tree_current_changed)
+        self.tree.itemClicked.connect(self._on_tree_item_clicked)
         self.splitter.addWidget(self.tree)
 
         self.grid_table = QTableWidget(0, 0)
         self.grid_table.setFrameShape(QFrame.Shape.NoFrame)
-        self.grid_table.setAlternatingRowColors(True)
+        self.grid_table.setAlternatingRowColors(False)
         self.grid_table.setShowGrid(True)
-        self.grid_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.grid_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.grid_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.DoubleClicked
+            | QAbstractItemView.EditTrigger.EditKeyPressed
+            | QAbstractItemView.EditTrigger.SelectedClicked
+        )
+        self.grid_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
+        self.grid_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.grid_table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.grid_table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.grid_table.verticalHeader().setVisible(False)
         self.grid_table.verticalHeader().setDefaultSectionSize(self.ROW_HEIGHT)
         self.grid_table.horizontalHeader().setFixedHeight(self.HEADER_HEIGHT)
-        self.grid_table.horizontalHeader().setDefaultAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
+        self.grid_table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.grid_table.cellChanged.connect(self._on_grid_cell_changed)
         self.splitter.addWidget(self.grid_table)
-        self.splitter.setSizes([380, 820])
+        self.splitter.setSizes([520, 740])
 
         self.tree.verticalScrollBar().valueChanged.connect(self._sync_tree_to_grid)
         self.grid_table.verticalScrollBar().valueChanged.connect(self._sync_grid_to_tree)
@@ -272,7 +322,7 @@ class TimePhasedUsageWidget(QWidget):
             self._suppress_header_resize = False
 
     def set_left_col_widths(self, widths: List[int]) -> None:
-        if len(widths) != 3:
+        if len(widths) != 5:
             return
         cleaned = [max(44, min(600, int(w))) for w in widths]
         if cleaned == self._left_col_widths:
@@ -281,13 +331,15 @@ class TimePhasedUsageWidget(QWidget):
         self._apply_left_col_widths()
 
     def set_hidden_left_columns(self, hidden_ids: List[str]) -> None:
-        """Show or hide optional left-side table columns (Work, Info)."""
+        """Show or hide optional left-side table columns (ID, Details, Total, Info)."""
         hidden = set(hidden_ids)
-        self.tree.setColumnHidden(1, "work" in hidden)
-        self.tree.setColumnHidden(2, "info" in hidden)
+        self.tree.setColumnHidden(0, "id" in hidden)
+        self.tree.setColumnHidden(2, "details" in hidden)
+        self.tree.setColumnHidden(3, "work" in hidden)
+        self.tree.setColumnHidden(4, "info" in hidden)
 
     def _on_left_col_resized(self, logical_index: int, _old_size: int, new_size: int) -> None:
-        if self._suppress_header_resize or not (0 <= logical_index < 3):
+        if self._suppress_header_resize or not (0 <= logical_index < 5):
             return
         clamped = max(44, min(600, int(new_size)))
         if self._left_col_widths[logical_index] != clamped:
@@ -296,6 +348,40 @@ class TimePhasedUsageWidget(QWidget):
 
     def get_date_format(self) -> str:
         return resolve_date_format(self.timescale, self.date_formats.get(self.timescale))
+
+    def set_detail_rows(self, detail_rows: List[str], emit_signal: bool = False) -> None:
+        cleaned = [f for f in DEFAULT_USAGE_DETAIL_ROWS if f in detail_rows]
+        if not cleaned:
+            cleaned = list(DEFAULT_USAGE_DETAIL_ROWS)
+        if cleaned == self._detail_rows:
+            return
+        self._detail_rows = cleaned
+        for key, cb in self._detail_checks.items():
+            cb.blockSignals(True)
+            cb.setChecked(key in self._detail_rows)
+            cb.blockSignals(False)
+        self._populate_tree_and_grid()
+        if emit_signal:
+            self.detail_rows_changed.emit(list(self._detail_rows))
+
+    def _on_detail_toggled(self, key: str, checked: bool) -> None:
+        if not checked and len(self._detail_rows) == 1 and key in self._detail_rows:
+            cb = self._detail_checks[key]
+            cb.blockSignals(True)
+            cb.setChecked(True)
+            cb.blockSignals(False)
+            return
+        next_rows = [
+            f
+            for f in DEFAULT_USAGE_DETAIL_ROWS
+            if (checked if f == key else f in self._detail_rows)
+        ]
+        if not next_rows:
+            next_rows = [key]
+        if next_rows != self._detail_rows:
+            self._detail_rows = next_rows
+            self._populate_tree_and_grid()
+            self.detail_rows_changed.emit(list(self._detail_rows))
 
     def _on_scale_changed(self, _index: int) -> None:
         raw = self.scale_combo.currentData()
@@ -326,7 +412,7 @@ class TimePhasedUsageWidget(QWidget):
         if self._suppress_tree_signals:
             return
         meta = item.data(0, Qt.ItemDataRole.UserRole)
-        if isinstance(meta, tuple) and len(meta) == 2 and meta[0] == "parent":
+        if isinstance(meta, tuple) and len(meta) == 3 and meta[0] == "parent":
             parent: UsageParentRow = meta[1]
             self._expanded_ids.add(parent.entity_id)
             self._populate_grid_table()
@@ -335,29 +421,72 @@ class TimePhasedUsageWidget(QWidget):
         if self._suppress_tree_signals:
             return
         meta = item.data(0, Qt.ItemDataRole.UserRole)
-        if isinstance(meta, tuple) and len(meta) == 2 and meta[0] == "parent":
+        if isinstance(meta, tuple) and len(meta) == 3 and meta[0] == "parent":
             parent: UsageParentRow = meta[1]
             self._expanded_ids.discard(parent.entity_id)
             self._populate_grid_table()
 
-    def _on_tree_current_changed(
-        self, current: Optional[QTreeWidgetItem], _prev: Optional[QTreeWidgetItem]
-    ) -> None:
-        if current is None:
+    def _on_tree_item_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
+        meta = item.data(0, Qt.ItemDataRole.UserRole)
+        if not isinstance(meta, tuple) or len(meta) != 3:
             return
-        meta = current.data(0, Qt.ItemDataRole.UserRole)
-        if not isinstance(meta, tuple) or len(meta) != 2:
-            return
-        kind, obj = meta
+        kind, obj, _metric = meta
+        # Clicking a Task row opens the Task Details modal (never jumps back to Gantt)
         if kind == "parent" and isinstance(obj, UsageParentRow) and obj.kind == "task":
             self.task_selected.emit(obj.entity_id)
-        elif kind == "child" and isinstance(obj, UsageDetailRow):
+        elif (
+            (kind == "child" or kind == "child_sub")
+            and isinstance(obj, UsageDetailRow)
+            and self.mode == "resource"
+        ):
             self.task_selected.emit(obj.task_id)
+
+    def _on_grid_cell_changed(self, row: int, col: int) -> None:
+        if self._suppress_cell_changed or self._grid_data is None:
+            return
+        if not (0 <= row < len(self._row_refs)) or col >= len(self._grid_data.buckets):
+            return
+        kind, obj, metric = self._row_refs[row]
+        if kind not in ("child", "child_sub") or not isinstance(obj, UsageDetailRow):
+            return
+        if metric not in ("work", "remaining_work"):
+            return
+        item = self.grid_table.item(row, col)
+        if item is None:
+            return
+        raw_text = (item.text() or "").strip()
+        if raw_text == "":
+            new_hours = 0.0
+        else:
+            m = _NUM_RE.match(raw_text)
+            if not m:
+                self._populate_grid_table()
+                return
+            new_hours = max(0.0, float(m.group(1)))
+        iso_dates = obj.bucket_iso_dates[col] if col < len(obj.bucket_iso_dates) else []
+        if not iso_dates:
+            self._populate_grid_table()
+            return
+        if metric == "work" and not (
+            col < len(obj.bucket_can_edit_work) and obj.bucket_can_edit_work[col]
+        ):
+            self._populate_grid_table()
+            return
+        if metric == "remaining_work" and not (
+            col < len(obj.bucket_can_edit_remaining) and obj.bucket_can_edit_remaining[col]
+        ):
+            self._populate_grid_table()
+            return
+        self.bucket_work_edited.emit(obj.assignment_id, list(iso_dates), metric, new_hours)
 
     def _on_export_csv(self) -> None:
         if self._grid_data is None:
             return
-        csv_text = export_usage_csv(self._grid_data, date_format=self.get_date_format())
+        csv_text = export_usage_csv(
+            self._grid_data,
+            date_format=self.get_date_format(),
+            detail_rows=self._detail_rows,
+        )
         suffix = "resource_usage" if self.mode == "resource" else "task_usage"
         safe_title = "".join(
             ch if (ch.isalnum() or ch in "-_") else "_"
@@ -399,7 +528,6 @@ class TimePhasedUsageWidget(QWidget):
             self.date_format_changed.emit(resolved)
 
     def cycle_timescale(self, direction: int) -> None:
-        """Step timescale granularity (+1 zooms in to finer buckets, -1 zooms out)."""
         cur_idx = self._SCALE_ORDER.index(self.timescale)
         nxt_idx = max(0, min(len(self._SCALE_ORDER) - 1, cur_idx + direction))
         if nxt_idx != cur_idx:
@@ -431,14 +559,12 @@ class TimePhasedUsageWidget(QWidget):
             f"QLabel {{ background-color: {pal.surface}; color: {pal.muted}; font-size: 13px; }}"
         )
         self.tree.setStyleSheet(
-            f"QTreeWidget {{ background-color: {pal.surface}; alternate-background-color: {pal.surface_alt}; "
-            f"color: {pal.text}; border: none; border-right: 1px solid {pal.border}; outline: 0; }}"
+            f"QTreeWidget {{ background-color: {pal.surface}; color: {pal.text}; border: none; border-right: 1px solid {pal.border}; outline: 0; }}"
             f"QTreeWidget::item {{ height: {self.ROW_HEIGHT}px; }}"
             f"QTreeWidget::item:selected {{ background-color: {pal.hover}; color: {pal.text}; }}"
         )
         self.grid_table.setStyleSheet(
-            f"QTableWidget {{ background-color: {pal.surface}; alternate-background-color: {pal.surface_alt}; "
-            f"color: {pal.text}; border: none; gridline-color: {pal.border}; outline: 0; }}"
+            f"QTableWidget {{ background-color: {pal.surface}; color: {pal.text}; border: none; gridline-color: {pal.border}; outline: 0; }}"
             f"QTableWidget::item {{ padding: 0px 4px; }}"
             f"QTableWidget::item:selected {{ background-color: {pal.hover}; color: {pal.text}; }}"
         )
@@ -457,6 +583,14 @@ class TimePhasedUsageWidget(QWidget):
             self._initialized_expansion = True
         self._populate_tree_and_grid()
 
+    def _metric_fg(self, metric: str) -> QColor:
+        pal = get_palette(self.theme)
+        if metric == "actual_work":
+            return QColor("#4ADE80" if self.theme == "dark" else "#15803D")
+        if metric == "remaining_work":
+            return QColor("#60A5FA" if self.theme == "dark" else "#1D4ED8")
+        return QColor(pal.text)
+
     def _over_colors(self) -> Tuple[QColor, QColor]:
         pal = get_palette(self.theme)
         if self.theme == "dark":
@@ -469,14 +603,16 @@ class TimePhasedUsageWidget(QWidget):
             return
         pal = get_palette(self.theme)
         total_h = format_hours(grid.grand_total_minutes, blank_zero=False)
+        act_h = format_hours(grid.grand_actual_minutes, blank_zero=False)
+        rem_h = format_hours(grid.grand_remaining_minutes, blank_zero=False)
         if grid.overallocated_cell_count > 0:
             unit_word = "period" if grid.overallocated_cell_count == 1 else "periods"
             self.summary_label.setText(
-                f"· {total_h} total work · {grid.overallocated_cell_count} overallocated {unit_word}"
+                f"· {total_h} ({act_h} act / {rem_h} rem) · {grid.overallocated_cell_count} overalloc {unit_word}"
             )
             self.summary_label.setStyleSheet(f"color: {pal.critical}; font-weight: 600;")
         else:
-            self.summary_label.setText(f"· {total_h} total work · No overallocations")
+            self.summary_label.setText(f"· {total_h} ({act_h} act / {rem_h} rem)")
             self.summary_label.setStyleSheet(f"color: {pal.muted};")
 
         if not grid.buckets or not grid.rows:
@@ -485,7 +621,7 @@ class TimePhasedUsageWidget(QWidget):
             if self.overallocated_only and grid.buckets:
                 self.empty_label.setText(
                     "No overallocated periods found at this timescale.\n"
-                    "Uncheck 'Overallocated Only' to view all scheduled allocations."
+                    "Uncheck 'Overallocated' to view all scheduled allocations."
                 )
             elif self.mode == "resource":
                 self.empty_label.setText(
@@ -506,31 +642,66 @@ class TimePhasedUsageWidget(QWidget):
         self.tree.clear()
         bold_font = QFont(self.font())
         bold_font.setBold(True)
+        italic_font = QFont(self.font())
+        italic_font.setItalic(True)
+        mono_font = QFont(self.font())
+        mono_font.setFamily("monospace")
         crit_fg = QColor(pal.critical)
+        muted_fg = QColor(pal.muted)
         summary_bg = QBrush(QColor(pal.surface_alt))
         over_bg, _ = self._over_colors()
 
+        active_metrics = self._detail_rows or list(DEFAULT_USAGE_DETAIL_ROWS)
+
         for parent in grid.rows:
+            # Parent primary metric row (acts as expandable group header)
+            p_primary = active_metrics[0]
             p_item = QTreeWidgetItem(
                 self.tree,
                 [
+                    parent.display_id,
                     parent.name,
-                    format_hours(parent.total_minutes, blank_zero=False),
+                    USAGE_DETAIL_LABELS[p_primary],
+                    format_hours(_metric_total(parent, p_primary), blank_zero=False),
                     parent.subtitle,
                 ],
             )
-            p_item.setData(0, Qt.ItemDataRole.UserRole, ("parent", parent))
-            p_item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            p_item.setFont(0, bold_font)
+            p_item.setData(0, Qt.ItemDataRole.UserRole, ("parent", parent, p_primary))
+            p_item.setTextAlignment(3, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            p_item.setFont(0, mono_font)
             p_item.setFont(1, bold_font)
+            p_item.setFont(3, bold_font if p_primary == "work" else italic_font)
+            p_item.setForeground(0, muted_fg)
+            p_item.setForeground(2, self._metric_fg(p_primary))
+            p_item.setForeground(3, self._metric_fg(p_primary))
+            for col in range(5):
+                p_item.setBackground(col, summary_bg)
             if parent.has_overallocation:
-                p_item.setForeground(0, crit_fg)
-                p_item.setBackground(1, QBrush(over_bg))
                 p_item.setForeground(1, crit_fg)
-            else:
-                p_item.setBackground(0, summary_bg)
-                p_item.setBackground(1, summary_bg)
-                p_item.setBackground(2, summary_bg)
+                if p_primary == "work":
+                    p_item.setBackground(3, QBrush(over_bg))
+                    p_item.setForeground(3, crit_fg)
+
+            # Additional stacked metrics for parent (inserted as first children)
+            for m_key in active_metrics[1:]:
+                pm_item = QTreeWidgetItem(
+                    p_item,
+                    [
+                        "",
+                        "",
+                        USAGE_DETAIL_LABELS[m_key],
+                        format_hours(_metric_total(parent, m_key), blank_zero=False),
+                        "",
+                    ],
+                )
+                pm_item.setData(0, Qt.ItemDataRole.UserRole, ("parent_sub", parent, m_key))
+                pm_item.setTextAlignment(3, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                pm_item.setForeground(2, self._metric_fg(m_key))
+                pm_item.setForeground(3, self._metric_fg(m_key))
+                if m_key == "actual_work":
+                    pm_item.setFont(3, italic_font)
+                for col in range(5):
+                    pm_item.setBackground(col, summary_bg)
 
             for child in parent.children:
                 c_name = child.task_name if parent.kind == "resource" else child.resource_name
@@ -540,57 +711,80 @@ class TimePhasedUsageWidget(QWidget):
                     else ""
                 )
                 c_info = f"{int(round(child.units * 100))}%{contour_tag}"
-                c_item = QTreeWidgetItem(
-                    p_item,
-                    [
-                        c_name,
-                        format_hours(child.total_minutes, blank_zero=False),
-                        c_info,
-                    ],
-                )
-                c_item.setData(0, Qt.ItemDataRole.UserRole, ("child", child))
-                c_item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                if any(child.overallocated_buckets):
-                    c_item.setForeground(0, crit_fg)
+                for m_idx, m_key in enumerate(active_metrics):
+                    c_item = QTreeWidgetItem(
+                        p_item,
+                        [
+                            child.display_id if m_idx == 0 else "",
+                            c_name if m_idx == 0 else "",
+                            USAGE_DETAIL_LABELS[m_key],
+                            format_hours(_metric_total(child, m_key), blank_zero=False),
+                            c_info if m_idx == 0 else "",
+                        ],
+                    )
+                    c_item.setData(
+                        0,
+                        Qt.ItemDataRole.UserRole,
+                        ("child" if m_idx == 0 else "child_sub", child, m_key),
+                    )
+                    c_item.setTextAlignment(3, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    c_item.setFont(0, mono_font)
+                    c_item.setForeground(0, muted_fg)
+                    c_item.setForeground(2, self._metric_fg(m_key))
+                    c_item.setForeground(3, self._metric_fg(m_key))
+                    if m_key == "actual_work":
+                        c_item.setFont(3, italic_font)
+                    if m_idx == 0 and any(child.overallocated_buckets):
+                        c_item.setForeground(1, crit_fg)
 
             p_item.setExpanded(parent.entity_id in self._expanded_ids)
 
-        # Grand Total footer row pinned as the final row
-        total_item = QTreeWidgetItem(
-            self.tree,
-            [
-                "Total",
-                format_hours(grid.grand_total_minutes, blank_zero=False),
-                f"{len(grid.rows)} rows",
-            ],
-        )
-        total_item.setData(0, Qt.ItemDataRole.UserRole, ("total", None))
-        total_item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        for col in range(3):
-            total_item.setFont(col, bold_font)
-            total_item.setBackground(col, summary_bg)
+        # Grand Total rows
+        for m_idx, m_key in enumerate(active_metrics):
+            gt = (
+                grid.grand_actual_minutes
+                if m_key == "actual_work"
+                else (grid.grand_remaining_minutes if m_key == "remaining_work" else grid.grand_total_minutes)
+            )
+            total_item = QTreeWidgetItem(
+                self.tree,
+                [
+                    "",
+                    "Total" if m_idx == 0 else "",
+                    USAGE_DETAIL_LABELS[m_key],
+                    format_hours(gt, blank_zero=False),
+                    f"{len(grid.rows)} rows" if m_idx == 0 else "",
+                ],
+            )
+            total_item.setData(0, Qt.ItemDataRole.UserRole, ("total", None, m_key))
+            total_item.setTextAlignment(3, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            for col in range(5):
+                total_item.setFont(col, bold_font)
+                total_item.setBackground(col, summary_bg)
+            total_item.setForeground(2, self._metric_fg(m_key))
+            total_item.setForeground(3, self._metric_fg(m_key))
 
         self._suppress_tree_signals = False
         self._populate_grid_table()
 
-    def _collect_visible_rows(self) -> List[Tuple[str, object]]:
-        rows: List[Tuple[str, object]] = []
+    def _collect_visible_rows(self) -> List[Tuple[str, object, str]]:
+        rows: List[Tuple[str, object, str]] = []
         top_count = self.tree.topLevelItemCount()
         for i in range(top_count):
             top = self.tree.topLevelItem(i)
             if top is None:
                 continue
             meta = top.data(0, Qt.ItemDataRole.UserRole)
-            if isinstance(meta, tuple) and len(meta) == 2:
-                rows.append((meta[0], meta[1]))
+            if isinstance(meta, tuple) and len(meta) == 3:
+                rows.append((meta[0], meta[1], meta[2]))
             if top.isExpanded():
                 for j in range(top.childCount()):
                     ch = top.child(j)
                     if ch is None:
                         continue
                     c_meta = ch.data(0, Qt.ItemDataRole.UserRole)
-                    if isinstance(c_meta, tuple) and len(c_meta) == 2:
-                        rows.append((c_meta[0], c_meta[1]))
+                    if isinstance(c_meta, tuple) and len(c_meta) == 3:
+                        rows.append((c_meta[0], c_meta[1], c_meta[2]))
         return rows
 
     def _populate_grid_table(self) -> None:
@@ -604,6 +798,8 @@ class TimePhasedUsageWidget(QWidget):
         over_bg = QBrush(over_bg_color)
         bold_font = QFont(self.font())
         bold_font.setBold(True)
+        italic_font = QFont(self.font())
+        italic_font.setItalic(True)
 
         visible_rows = self._collect_visible_rows()
         self._row_refs = visible_rows
@@ -611,14 +807,12 @@ class TimePhasedUsageWidget(QWidget):
         active_fmt = self.get_date_format()
         col_width = suggested_column_width(self.timescale, active_fmt)
 
+        self._suppress_cell_changed = True
         self.grid_table.setUpdatesEnabled(False)
         try:
             self.grid_table.setRowCount(len(visible_rows))
             self.grid_table.setColumnCount(num_cols)
-            headers = [
-                format_bucket_header(b, self.timescale, active_fmt)
-                for b in grid.buckets
-            ]
+            headers = [format_bucket_header(b, self.timescale, active_fmt) for b in grid.buckets]
             self.grid_table.setHorizontalHeaderLabels(headers)
             for col in range(num_cols):
                 self.grid_table.setColumnWidth(col, col_width)
@@ -630,74 +824,112 @@ class TimePhasedUsageWidget(QWidget):
                 if r.kind == "resource"
             }
 
-            for r_idx, (kind, obj) in enumerate(visible_rows):
+            for r_idx, (kind, obj, metric) in enumerate(visible_rows):
                 self.grid_table.setRowHeight(r_idx, self.ROW_HEIGHT)
+                m_fg = self._metric_fg(metric)
 
-                if kind == "parent" and isinstance(obj, UsageParentRow):
+                if kind in ("parent", "parent_sub") and isinstance(obj, UsageParentRow):
+                    b_vals = _metric_buckets(obj, metric)
                     for c_idx, b in enumerate(grid.buckets):
-                        mins = obj.bucket_minutes[c_idx]
+                        mins = b_vals[c_idx]
                         cap = obj.bucket_capacity_minutes[c_idx]
-                        is_over = obj.overallocated_buckets[c_idx]
-                        if show_units and obj.resource_type == ResourceType.WORK:
+                        is_over = metric == "work" and obj.overallocated_buckets[c_idx]
+                        if show_units and metric == "work" and obj.resource_type == ResourceType.WORK:
                             txt = format_utilization_pct(mins, cap)
                         else:
                             txt = format_hours(mins, blank_zero=True)
                         item = QTableWidgetItem(txt)
+                        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                         item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                        item.setFont(bold_font)
+                        if metric == "work":
+                            item.setFont(bold_font)
+                        elif metric == "actual_work":
+                            item.setFont(italic_font)
+                        item.setForeground(over_fg_color if is_over else m_fg)
                         if is_over:
                             item.setBackground(over_bg)
-                            item.setForeground(over_fg_color)
-                            item.setToolTip(
-                                f"{obj.name} · {b.label} ({b.sublabel})\n"
-                                f"OVERALLOCATED: {format_hours(mins, False)} assigned / {format_hours(cap, False)} capacity "
-                                f"({format_utilization_pct(mins, cap)})"
-                            )
                         elif b.is_weekend:
                             item.setBackground(weekend_bg)
                         else:
                             item.setBackground(summary_bg)
-                        if not is_over and mins > 0:
-                            tip = f"{obj.name} · {b.label} ({b.sublabel}): {format_hours(mins, False)}"
-                            if cap > 0:
-                                tip += f" / {format_hours(cap, False)} ({format_utilization_pct(mins, cap)})"
-                            item.setToolTip(tip)
+                        if mins > 0:
+                            item.setToolTip(
+                                f"{obj.name} · {USAGE_DETAIL_FULL_LABELS[metric]} · {b.label} ({b.sublabel}): "
+                                f"{format_hours(mins, False)}"
+                            )
                         self.grid_table.setItem(r_idx, c_idx, item)
 
-                elif kind == "child" and isinstance(obj, UsageDetailRow):
+                elif kind in ("child", "child_sub") and isinstance(obj, UsageDetailRow):
                     res_caps = parent_cap_by_res.get(obj.resource_id, [])
+                    b_vals = _metric_buckets(obj, metric)
                     for c_idx, b in enumerate(grid.buckets):
-                        mins = obj.bucket_minutes[c_idx]
-                        is_over = obj.overallocated_buckets[c_idx]
-                        if show_units and c_idx < len(res_caps) and res_caps[c_idx] > 0:
+                        mins = b_vals[c_idx]
+                        is_over = metric == "work" and obj.overallocated_buckets[c_idx]
+                        if show_units and metric == "work" and c_idx < len(res_caps) and res_caps[c_idx] > 0:
                             txt = format_utilization_pct(mins, res_caps[c_idx])
                         else:
                             txt = format_hours(mins, blank_zero=True)
                         item = QTableWidgetItem(txt)
+                        can_edit = (
+                            not show_units
+                            and (
+                                (metric == "remaining_work" and c_idx < len(obj.bucket_can_edit_remaining) and obj.bucket_can_edit_remaining[c_idx])
+                                or (metric == "work" and c_idx < len(obj.bucket_can_edit_work) and obj.bucket_can_edit_work[c_idx])
+                            )
+                        )
+                        if can_edit:
+                            item.setFlags(
+                                Qt.ItemFlag.ItemIsEnabled
+                                | Qt.ItemFlag.ItemIsSelectable
+                                | Qt.ItemFlag.ItemIsEditable
+                            )
+                        else:
+                            item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                         item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                        if metric == "actual_work":
+                            item.setFont(italic_font)
+                        item.setForeground(over_fg_color if is_over else m_fg)
                         if is_over:
                             item.setBackground(over_bg)
-                            item.setForeground(over_fg_color)
                         elif b.is_weekend:
                             item.setBackground(weekend_bg)
-                        if mins > 0:
+
+                        if metric == "work" and c_idx < len(obj.bucket_iso_dates) and obj.bucket_iso_dates[c_idx] and not obj.bucket_can_edit_work[c_idx]:
                             item.setToolTip(
                                 f"{obj.task_name} — {obj.resource_name}\n"
-                                f"{b.label} ({b.sublabel}): {format_hours(mins, False)}"
-                                f"{' (resource overallocated)' if is_over else ''}"
+                                f"Completed work is locked ({format_hours(mins, False)} actual)."
+                            )
+                        elif can_edit:
+                            item.setToolTip(
+                                f"{obj.task_name} — {obj.resource_name}\n"
+                                f"{USAGE_DETAIL_FULL_LABELS[metric]} · Double-click to edit hours"
+                            )
+                        elif mins > 0:
+                            item.setToolTip(
+                                f"{obj.task_name} — {obj.resource_name}\n"
+                                f"{USAGE_DETAIL_FULL_LABELS[metric]}: {format_hours(mins, False)}"
                             )
                         self.grid_table.setItem(r_idx, c_idx, item)
 
-                else:  # Grand Total row
+                else:  # Grand Total rows
+                    b_vals = (
+                        grid.bucket_actual_totals_minutes
+                        if metric == "actual_work"
+                        else (
+                            grid.bucket_remaining_totals_minutes
+                            if metric == "remaining_work"
+                            else grid.bucket_totals_minutes
+                        )
+                    )
                     for c_idx, b in enumerate(grid.buckets):
-                        mins = grid.bucket_totals_minutes[c_idx]
-                        txt = format_hours(mins, blank_zero=True)
-                        item = QTableWidgetItem(txt)
+                        mins = b_vals[c_idx] if c_idx < len(b_vals) else 0
+                        item = QTableWidgetItem(format_hours(mins, blank_zero=True))
+                        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                         item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                         item.setFont(bold_font)
+                        item.setForeground(m_fg)
                         item.setBackground(weekend_bg if b.is_weekend else summary_bg)
-                        if mins > 0:
-                            item.setToolTip(f"Total · {b.label} ({b.sublabel}): {format_hours(mins, False)}")
                         self.grid_table.setItem(r_idx, c_idx, item)
         finally:
             self.grid_table.setUpdatesEnabled(True)
+            self._suppress_cell_changed = False

@@ -43,6 +43,7 @@ from ..core.commands import (
     CommandStack,
     DeleteTaskCommand,
     EditAssignmentCommand,
+    EditAssignmentWorkCommand,
     EditDependencyCommand,
     EditTaskFieldCommand,
     RemoveAssignmentCommand,
@@ -58,11 +59,16 @@ from ..core.models import (
     Project,
     Resource,
     ResourceType,
+    ScheduleMode,
     Task,
     get_baseline_label,
 )
 from ..core.scheduler import Scheduler, clear_leveling_delays, level_resources
-from ..core.timephased import TimeScale
+from ..core.timephased import (
+    DEFAULT_USAGE_DETAIL_ROWS,
+    TimeScale,
+    apply_assignment_bucket_work_edit,
+)
 from ..io.config_store import (
     COLUMN_LABELS,
     AppConfig,
@@ -87,6 +93,7 @@ from .network_widget import NetworkDiagramWidget
 from .options_dialog import OptionsDialog
 from .ribbon import FluentRibbon, QuickAccessToolbar
 from .table_columns_dialog import TableColumnsDialog
+from .task_details_dialog import TaskDetailsDialog
 from .task_inspector import TaskInspectorPane
 from .themes import build_qss, get_palette
 from .usage_grid_widget import TimePhasedUsageWidget
@@ -105,6 +112,7 @@ class MainWindow(QMainWindow):
         self._syncing_scroll = False
         self._inspector_open = True
         self._status_view_btns: dict[str, QToolButton] = {}
+        self._usage_task_dialog: Optional[TaskDetailsDialog] = None
 
         self.setWindowTitle(f"{APP_NAME} — {self.project.title}")
         self.resize(self.config.window_width, self.config.window_height)
@@ -216,13 +224,16 @@ class MainWindow(QMainWindow):
             theme=self.config.theme,
             initial_timescale=self.config.usage_timescale,
             initial_date_formats=self.config.usage_date_formats,
-            initial_left_widths=self.config.usage_left_col_widths,
+            initial_left_widths=self.config.usage_left_col_widths_5,
+            initial_detail_rows=self.config.usage_detail_rows,
         )
         self.resource_usage_widget.task_selected.connect(self._on_usage_task_selected)
         self.resource_usage_widget.export_csv_requested.connect(self._export_usage_csv)
         self.resource_usage_widget.timescale_changed.connect(self._on_usage_timescale_changed)
         self.resource_usage_widget.date_format_changed.connect(self._on_usage_date_format_changed)
         self.resource_usage_widget.left_col_widths_changed.connect(self._on_usage_left_widths_changed)
+        self.resource_usage_widget.detail_rows_changed.connect(self._on_usage_detail_rows_changed)
+        self.resource_usage_widget.bucket_work_edited.connect(self._on_usage_bucket_work_edited)
         self.views_stack.addWidget(self.resource_usage_widget)
 
         # 6: Task Usage (time-phased)
@@ -232,13 +243,16 @@ class MainWindow(QMainWindow):
             theme=self.config.theme,
             initial_timescale=self.config.usage_timescale,
             initial_date_formats=self.config.usage_date_formats,
-            initial_left_widths=self.config.usage_left_col_widths,
+            initial_left_widths=self.config.usage_left_col_widths_5,
+            initial_detail_rows=self.config.usage_detail_rows,
         )
         self.task_usage_widget.task_selected.connect(self._on_usage_task_selected)
         self.task_usage_widget.export_csv_requested.connect(self._export_usage_csv)
         self.task_usage_widget.timescale_changed.connect(self._on_usage_timescale_changed)
         self.task_usage_widget.date_format_changed.connect(self._on_usage_date_format_changed)
         self.task_usage_widget.left_col_widths_changed.connect(self._on_usage_left_widths_changed)
+        self.task_usage_widget.detail_rows_changed.connect(self._on_usage_detail_rows_changed)
+        self.task_usage_widget.bucket_work_edited.connect(self._on_usage_bucket_work_edited)
         self.views_stack.addWidget(self.task_usage_widget)
         self._apply_table_hidden_columns()
 
@@ -332,6 +346,13 @@ class MainWindow(QMainWindow):
                     fallback = task.early_finish if use_finish else task.early_start
                     seed_dt = fallback or self.project.start_date
                     self.commands.push(EditTaskFieldCommand(task_id, "constraint_date", seed_dt), self.project)
+        elif field_name == "effort_driven":
+            is_effort = bool(value)
+            target_mode = ScheduleMode.FIXED_WORK if is_effort else ScheduleMode.FIXED_DURATION
+            with self.commands.group("Change Scheduling Mode", self.project):
+                self.commands.push(EditTaskFieldCommand(task_id, "effort_driven", is_effort), self.project)
+                self.commands.push(EditTaskFieldCommand(task_id, "schedule_mode", target_mode), self.project)
+            self.project.recalculate_task_effort(task)
         else:
             self.commands.push(EditTaskFieldCommand(task_id, field_name, value), self.project)
         self.refresh_all()
@@ -710,6 +731,10 @@ class MainWindow(QMainWindow):
         self.selected_task_id = sel_task.id if sel_task else None
         self.gantt_chart.selected_task_id = self.selected_task_id
         self.inspector.set_task(sel_task, self.project, fs)
+        if self._usage_task_dialog is not None and self._usage_task_dialog.isVisible():
+            dlg_task = self.project.get_task(self._usage_task_dialog.task_id)
+            if dlg_task is not None:
+                self._usage_task_dialog.refresh_task(dlg_task, self.project, fs)
 
     def _on_task_row_changed(self, row: int) -> None:
         offset = 1 if self.config.file_settings.show_project_summary_task else 0
@@ -841,8 +866,10 @@ class MainWindow(QMainWindow):
                 "Resource Usage Columns",
                 "Choose which columns appear on the left Table Area.",
                 [
+                    ("id", "ID", False),
                     ("name", "Resource / Task", True),
-                    ("work", "Work", False),
+                    ("details", "Details", False),
+                    ("work", "Total", False),
                     ("info", "Info", False),
                 ],
             ),
@@ -851,8 +878,10 @@ class MainWindow(QMainWindow):
                 "Task Usage Columns",
                 "Choose which columns appear on the left Table Area.",
                 [
+                    ("id", "ID", False),
                     ("name", "Task / Resource", True),
-                    ("work", "Work", False),
+                    ("details", "Details", False),
+                    ("work", "Total", False),
                     ("info", "Info", False),
                 ],
             ),
@@ -891,14 +920,56 @@ class MainWindow(QMainWindow):
         save_config(self.config)
 
     def _on_usage_left_widths_changed(self, widths: List[int]) -> None:
-        if len(widths) != 3:
+        if len(widths) != 5:
             return
         cleaned = [max(44, min(600, int(w))) for w in widths]
-        if cleaned == self.config.usage_left_col_widths:
+        if cleaned == self.config.usage_left_col_widths_5:
             return
-        self.config.usage_left_col_widths = cleaned
+        self.config.usage_left_col_widths_5 = cleaned
         self.resource_usage_widget.set_left_col_widths(cleaned)
         self.task_usage_widget.set_left_col_widths(cleaned)
+
+    def _on_usage_detail_rows_changed(self, detail_rows: List[str]) -> None:
+        cleaned = [f for f in DEFAULT_USAGE_DETAIL_ROWS if f in detail_rows]
+        if not cleaned:
+            cleaned = list(DEFAULT_USAGE_DETAIL_ROWS)
+        self.config.usage_detail_rows = cleaned
+        self.resource_usage_widget.set_detail_rows(cleaned)
+        self.task_usage_widget.set_detail_rows(cleaned)
+        save_config(self.config)
+
+    def _on_usage_bucket_work_edited(
+        self,
+        assignment_id: int,
+        iso_dates: List[str],
+        field_name: str,
+        new_hours: float,
+    ) -> None:
+        res = apply_assignment_bucket_work_edit(
+            self.project, assignment_id, iso_dates, field_name, new_hours
+        )
+        if res is None:
+            self.resource_usage_widget.rebuild()
+            self.task_usage_widget.rebuild()
+            return
+        task_id, next_rem_by_day, new_pct = res
+        task = self.project.get_task(task_id)
+        label = (
+            f"Edit {'Work' if field_name == 'work' else 'Remaining Work'}"
+            f"{f' on {task.name}' if task else ''}"
+        )
+        self.commands.push(
+            EditAssignmentWorkCommand(
+                assignment_id=assignment_id,
+                task_id=task_id,
+                new_remaining_by_day=next_rem_by_day,
+                new_percent_complete=new_pct,
+                label=label,
+            ),
+            self.project,
+        )
+        self.refresh_all()
+        self.status_selection.setText(f"Updated {'Work' if field_name == 'work' else 'Remaining Work'} to {new_hours:g}h")
 
     def handle_command(self, cmd: str) -> None:
         if cmd == "view_gantt":
@@ -1225,6 +1296,37 @@ class MainWindow(QMainWindow):
         self.selected_task_id = tid
         self.gantt_chart.selected_task_id = tid
         self.inspector.set_task(task, self.project, self.config.file_settings)
+
+        if self._usage_task_dialog is None:
+            dlg = TaskDetailsDialog(
+                task=task,
+                project=self.project,
+                file_settings=self.config.file_settings,
+                theme=self.config.theme,
+                parent=self,
+            )
+            dlg.field_edited.connect(self._on_inspector_field_edited)
+            dlg.duration_edited.connect(self._on_inspector_duration_edited)
+            dlg.add_link_requested.connect(self._on_inspector_add_link)
+            dlg.update_link_requested.connect(self._on_inspector_update_link)
+            dlg.remove_link_requested.connect(self._on_inspector_remove_link)
+            dlg.assign_resource_requested.connect(self._on_inspector_assign_resource)
+            dlg.update_assignment_requested.connect(self._on_inspector_update_assignment)
+            dlg.remove_assignment_requested.connect(self._on_inspector_remove_assignment)
+            # Position to the right edge so the Usage table stays readable immediately
+            geom = self.frameGeometry()
+            dlg.move(
+                max(geom.left() + 40, geom.right() - dlg.width() - 28),
+                max(geom.top() + 80, geom.top() + 140),
+            )
+            self._usage_task_dialog = dlg
+        else:
+            self._usage_task_dialog.apply_theme(self.config.theme)
+            self._usage_task_dialog.refresh_task(task, self.project, self.config.file_settings)
+
+        self._usage_task_dialog.show()
+        self._usage_task_dialog.raise_()
+        self._usage_task_dialog.activateWindow()
 
     def _export_usage_csv(self, suggested_name: str, csv_text: str) -> None:
         chosen, _ = QFileDialog.getSaveFileName(self, "Export Usage Grid CSV", suggested_name, "CSV (*.csv)")

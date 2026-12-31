@@ -1,4 +1,13 @@
-import type { ContourType, ProjectData, ResourceType } from './types';
+import {
+  formatResourceId,
+  formatTaskId,
+  type AssignmentItem,
+  type ContourType,
+  type ProjectData,
+  type ResourceType,
+  type TaskItem,
+  type UsageDetailField,
+} from './types';
 
 export type UsageTimeScale = 'day' | 'week' | 'month';
 
@@ -11,6 +20,24 @@ export const DEFAULT_DATE_FORMATS: Record<UsageTimeScale, string> = {
   day: 'day_short',
   week: 'week_iso',
   month: 'mon_yyyy',
+};
+
+export const DEFAULT_USAGE_DETAIL_ROWS: UsageDetailField[] = [
+  'work',
+  'actual_work',
+  'remaining_work',
+];
+
+export const USAGE_DETAIL_LABELS: Record<UsageDetailField, string> = {
+  work: 'Work',
+  actual_work: 'Act. Work',
+  remaining_work: 'Rem. Work',
+};
+
+export const USAGE_DETAIL_FULL_LABELS: Record<UsageDetailField, string> = {
+  work: 'Work',
+  actual_work: 'Actual Work',
+  remaining_work: 'Remaining Work',
 };
 
 export const DATE_FORMAT_OPTIONS: Record<UsageTimeScale, DateFormatOption[]> = {
@@ -60,23 +87,36 @@ export interface UsageDetailRow {
   taskName: string;
   resourceId: number;
   resourceName: string;
+  displayId: string; // task ID or RES-### depending on view mode
   units: number;
   contour: ContourType;
   totalMinutes: number;
+  actualTotalMinutes: number;
+  remainingTotalMinutes: number;
   bucketMinutes: number[];
+  actualBucketMinutes: number[];
+  remainingBucketMinutes: number[];
+  bucketIsoDates: string[][];
+  bucketCanEditWork: boolean[];
+  bucketCanEditRemaining: boolean[];
   overallocatedBuckets: boolean[];
 }
 
 export interface UsageParentRow {
   kind: 'resource' | 'task';
   entityId: number;
+  displayId: string; // RES-### for resources, plain task ID for tasks
   code: string;
   name: string;
   subtitle: string;
   maxUnits: number;
   resourceType?: ResourceType;
   totalMinutes: number;
+  actualTotalMinutes: number;
+  remainingTotalMinutes: number;
   bucketMinutes: number[];
+  actualBucketMinutes: number[];
+  remainingBucketMinutes: number[];
   bucketCapacityMinutes: number[];
   overallocatedBuckets: boolean[];
   hasOverallocation: boolean;
@@ -89,7 +129,11 @@ export interface TimePhasedGrid {
   buckets: TimeBucket[];
   rows: UsageParentRow[];
   grandTotalMinutes: number;
+  grandActualMinutes: number;
+  grandRemainingMinutes: number;
   bucketTotalsMinutes: number[];
+  bucketActualTotalsMinutes: number[];
+  bucketRemainingTotalsMinutes: number[];
   overallocatedCellCount: number;
 }
 
@@ -104,7 +148,7 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-function toIsoDate(d: Date): string {
+export function toIsoDate(d: Date): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
@@ -187,18 +231,18 @@ export function suggestedColumnWidth(timescale: UsageTimeScale, dateFormat?: str
   const fmt = resolveDateFormat(timescale, dateFormat);
   if (timescale === 'day') {
     if (fmt === 'iso') return 92;
-    if (fmt === 'dow_num') return 48;
-    if (fmt === 'mm_dd' || fmt === 'dd_mm') return 58;
-    return 66;
+    if (fmt === 'dow_num') return 52;
+    if (fmt === 'mm_dd' || fmt === 'dd_mm') return 60;
+    return 68;
   }
   if (timescale === 'week') {
     if (fmt === 'range_short' || fmt === 'week_of' || fmt === 'iso_start') return 98;
-    if (fmt === 'range_slash') return 82;
-    return 86;
+    if (fmt === 'range_slash') return 84;
+    return 88;
   }
   if (fmt === 'month_full') return 112;
-  if (fmt === 'mon_only') return 56;
-  return 86;
+  if (fmt === 'mon_only') return 60;
+  return 88;
 }
 
 function generateBuckets(startDay: Date, endDay: Date, timescale: UsageTimeScale): TimeBucket[] {
@@ -281,7 +325,7 @@ function allocateIntegerMinutes(totalMinutes: number, weights: number[]): number
   const wSum = weights.reduce((a, b) => a + b, 0) || n;
   const exact = weights.map((w) => (totalMinutes * w) / wSum);
   const floored = exact.map((x) => Math.floor(x));
-  let rem = totalMinutes - floored.reduce((a, b) => a + b, 0);
+  const rem = totalMinutes - floored.reduce((a, b) => a + b, 0);
   const order = Array.from({ length: n }, (_, i) => i).sort(
     (a, b) => exact[b] - floored[b] - (exact[a] - floored[a]) || weights[b] - weights[a]
   );
@@ -316,6 +360,61 @@ export function formatUtilizationPct(assigned: number, capacity: number): string
   return `${Math.round((assigned / capacity) * 100)}%`;
 }
 
+interface DailyAssignmentPlan {
+  isoDates: string[];
+  actualByDay: Record<string, number>;
+  remainingByDay: Record<string, number>;
+  workByDay: Record<string, number>;
+}
+
+function computeDailyAssignmentPlan(
+  asn: AssignmentItem,
+  task: TaskItem,
+  projectStartDate: string,
+  holidaySet: Set<string>,
+  weekdaySet: Set<number>,
+  minsPerDay: number
+): DailyAssignmentPlan {
+  const units = Math.max(0, asn.units);
+  const dStart = Math.max(0, Math.floor(task.earlyStartDay));
+  const dEnd = Math.max(dStart, Math.ceil(task.earlyFinishDay));
+  const activeDates: Date[] = [];
+  for (let d = dStart; d < dEnd; d++) {
+    activeDates.push(workingDayToDate(projectStartDate, d, holidaySet, weekdaySet));
+  }
+  const isoDates = activeDates.map(toIsoDate);
+  const baselineTotal = Math.round(activeDates.length * minsPerDay * units);
+  const weights = contourWeights(asn.contour, activeDates.length);
+  const allocated = allocateIntegerMinutes(baselineTotal, weights);
+
+  const pct = Math.max(0, Math.min(100, task.percentComplete || 0));
+  let actualToAssign = Math.round((baselineTotal * pct) / 100);
+
+  const actualByDay: Record<string, number> = {};
+  const remainingByDay: Record<string, number> = {};
+  const workByDay: Record<string, number> = {};
+
+  for (let i = 0; i < isoDates.length; i++) {
+    const iso = isoDates[i];
+    const baseMin = allocated[i];
+    const defaultAct = Math.min(baseMin, Math.max(0, actualToAssign));
+    actualToAssign -= defaultAct;
+    const defaultRem = Math.max(0, baseMin - defaultAct);
+
+    const hasActOverride = asn.actualWorkByDay && Object.prototype.hasOwnProperty.call(asn.actualWorkByDay, iso);
+    const hasRemOverride = asn.remainingWorkByDay && Object.prototype.hasOwnProperty.call(asn.remainingWorkByDay, iso);
+
+    const actMin = Math.max(0, Math.round(hasActOverride ? asn.actualWorkByDay![iso] : defaultAct));
+    const remMin = Math.max(0, Math.round(hasRemOverride ? asn.remainingWorkByDay![iso] : defaultRem));
+
+    actualByDay[iso] = actMin;
+    remainingByDay[iso] = remMin;
+    workByDay[iso] = actMin + remMin;
+  }
+
+  return { isoDates, actualByDay, remainingByDay, workByDay };
+}
+
 export function buildTimePhasedGrid(
   project: ProjectData,
   mode: 'resource' | 'task',
@@ -332,7 +431,11 @@ export function buildTimePhasedGrid(
       buckets: [],
       rows: [],
       grandTotalMinutes: 0,
+      grandActualMinutes: 0,
+      grandRemainingMinutes: 0,
       bucketTotalsMinutes: [],
+      bucketActualTotalsMinutes: [],
+      bucketRemainingTotalsMinutes: [],
       overallocatedCellCount: 0,
     };
   }
@@ -355,10 +458,14 @@ export function buildTimePhasedGrid(
 
   const resBucketCap = new Map<number, number[]>();
   const resBucketTotals = new Map<number, number[]>();
+  const resBucketActual = new Map<number, number[]>();
+  const resBucketRemaining = new Map<number, number[]>();
   const resBucketOver = new Map<number, boolean[]>();
 
   for (const res of project.resources) {
     resBucketTotals.set(res.id, Array.from({ length: numBuckets }, () => 0));
+    resBucketActual.set(res.id, Array.from({ length: numBuckets }, () => 0));
+    resBucketRemaining.set(res.id, Array.from({ length: numBuckets }, () => 0));
     const caps = Array.from({ length: numBuckets }, () => 0);
     if (res.type === 'work') {
       const maxU = Math.max(0, res.maxUnits);
@@ -377,39 +484,68 @@ export function buildTimePhasedGrid(
     resBucketCap.set(res.id, caps);
   }
 
-  const asnBuckets = new Map<number, number[]>();
+  const asnWorkBuckets = new Map<number, number[]>();
+  const asnActualBuckets = new Map<number, number[]>();
+  const asnRemBuckets = new Map<number, number[]>();
+  const asnIsoDatesByBucket = new Map<number, string[][]>();
   const asnTotals = new Map<number, number>();
+  const asnActualTotals = new Map<number, number>();
+  const asnRemTotals = new Map<number, number>();
 
   for (const asn of project.assignments) {
     const task = taskMap.get(asn.taskId);
     const res = resMap.get(asn.resourceId);
     if (!task || !res || task.summary || task.milestone) continue;
-    const units = Math.max(0, asn.units);
-    if (units <= 0) continue;
+    if (Math.max(0, asn.units) <= 0) continue;
 
-    const dStart = Math.max(0, Math.floor(task.earlyStartDay));
-    const dEnd = Math.max(dStart, Math.ceil(task.earlyFinishDay));
-    const activeDates: Date[] = [];
-    for (let d = dStart; d < dEnd; d++) {
-      activeDates.push(workingDayToDate(project.startDate, d, holidaySet, weekdaySet));
-    }
-    if (activeDates.length === 0) continue;
+    const plan = computeDailyAssignmentPlan(
+      asn,
+      task,
+      project.startDate,
+      holidaySet,
+      weekdaySet,
+      minsPerDay
+    );
+    if (plan.isoDates.length === 0) continue;
 
-    const totalWork = Math.round(activeDates.length * minsPerDay * units);
-    const weights = contourWeights(asn.contour, activeDates.length);
-    const allocated = allocateIntegerMinutes(totalWork, weights);
-    const bMins = Array.from({ length: numBuckets }, () => 0);
+    const bWork = Array.from({ length: numBuckets }, () => 0);
+    const bAct = Array.from({ length: numBuckets }, () => 0);
+    const bRem = Array.from({ length: numBuckets }, () => 0);
+    const bDates: string[][] = Array.from({ length: numBuckets }, () => []);
     const rTotals = resBucketTotals.get(res.id)!;
+    const rAct = resBucketActual.get(res.id)!;
+    const rRem = resBucketRemaining.get(res.id)!;
 
-    for (let i = 0; i < activeDates.length; i++) {
-      const idx = bucketIdx.get(bucketKeyForDate(activeDates[i], timescale));
+    let aWorkSum = 0;
+    let aActSum = 0;
+    let aRemSum = 0;
+
+    for (const iso of plan.isoDates) {
+      const idx = bucketIdx.get(bucketKeyForDate(parseLocalDate(iso), timescale));
+      const w = plan.workByDay[iso];
+      const a = plan.actualByDay[iso];
+      const r = plan.remainingByDay[iso];
+      aWorkSum += w;
+      aActSum += a;
+      aRemSum += r;
       if (idx !== undefined) {
-        bMins[idx] += allocated[i];
-        rTotals[idx] += allocated[i];
+        bWork[idx] += w;
+        bAct[idx] += a;
+        bRem[idx] += r;
+        bDates[idx].push(iso);
+        rTotals[idx] += w;
+        rAct[idx] += a;
+        rRem[idx] += r;
       }
     }
-    asnBuckets.set(asn.id, bMins);
-    asnTotals.set(asn.id, totalWork);
+
+    asnWorkBuckets.set(asn.id, bWork);
+    asnActualBuckets.set(asn.id, bAct);
+    asnRemBuckets.set(asn.id, bRem);
+    asnIsoDatesByBucket.set(asn.id, bDates);
+    asnTotals.set(asn.id, aWorkSum);
+    asnActualTotals.set(asn.id, aActSum);
+    asnRemTotals.set(asn.id, aRemSum);
   }
 
   for (const res of project.resources) {
@@ -425,12 +561,18 @@ export function buildTimePhasedGrid(
 
   const rows: UsageParentRow[] = [];
   const bucketTotals = Array.from({ length: numBuckets }, () => 0);
+  const bucketActTotals = Array.from({ length: numBuckets }, () => 0);
+  const bucketRemTotals = Array.from({ length: numBuckets }, () => 0);
   let grandTotal = 0;
+  let grandAct = 0;
+  let grandRem = 0;
   let overCellCount = 0;
 
   if (mode === 'resource') {
     for (const res of project.resources) {
       const totals = [...resBucketTotals.get(res.id)!];
+      const acts = [...resBucketActual.get(res.id)!];
+      const rems = [...resBucketRemaining.get(res.id)!];
       const caps = [...resBucketCap.get(res.id)!];
       const overs = [...resBucketOver.get(res.id)!];
       const hasOver = overs.some(Boolean);
@@ -439,39 +581,65 @@ export function buildTimePhasedGrid(
       const children: UsageDetailRow[] = [];
       for (const asn of project.assignments.filter((a) => a.resourceId === res.id)) {
         const task = taskMap.get(asn.taskId);
-        const bMins = asnBuckets.get(asn.id);
-        if (!task || !bMins) continue;
+        const bWork = asnWorkBuckets.get(asn.id);
+        if (!task || !bWork) continue;
+        const bAct = asnActualBuckets.get(asn.id)!;
+        const bRem = asnRemBuckets.get(asn.id)!;
+        const bDates = asnIsoDatesByBucket.get(asn.id)!;
+        const canEditRem = bDates.map((list) => list.length > 0);
+        // Work is editable if the bucket has active days and is not strictly completed (actual > 0 && remaining === 0)
+        const canEditWork = bDates.map((list, i) => list.length > 0 && !(bAct[i] > 0 && bRem[i] === 0));
+
         children.push({
           assignmentId: asn.id,
           taskId: task.id,
           taskName: task.name,
           resourceId: res.id,
           resourceName: res.name,
+          displayId: formatTaskId(task.id),
           units: asn.units,
           contour: asn.contour,
           totalMinutes: asnTotals.get(asn.id) ?? 0,
-          bucketMinutes: [...bMins],
-          overallocatedBuckets: overs.map((ov, i) => ov && bMins[i] > 0),
+          actualTotalMinutes: asnActualTotals.get(asn.id) ?? 0,
+          remainingTotalMinutes: asnRemTotals.get(asn.id) ?? 0,
+          bucketMinutes: [...bWork],
+          actualBucketMinutes: [...bAct],
+          remainingBucketMinutes: [...bRem],
+          bucketIsoDates: bDates,
+          bucketCanEditWork: canEditWork,
+          bucketCanEditRemaining: canEditRem,
+          overallocatedBuckets: overs.map((ov, i) => ov && bWork[i] > 0),
         });
       }
 
       const rTotal = totals.reduce((a, b) => a + b, 0);
+      const rAct = acts.reduce((a, b) => a + b, 0);
+      const rRem = rems.reduce((a, b) => a + b, 0);
       grandTotal += rTotal;
+      grandAct += rAct;
+      grandRem += rRem;
       for (let i = 0; i < numBuckets; i++) {
         bucketTotals[i] += totals[i];
+        bucketActTotals[i] += acts[i];
+        bucketRemTotals[i] += rems[i];
         if (overs[i]) overCellCount += 1;
       }
 
       rows.push({
         kind: 'resource',
         entityId: res.id,
+        displayId: formatResourceId(res.id),
         code: res.initials || `R${res.id}`,
         name: res.name,
         subtitle: `${Math.round(res.maxUnits * 100)}% max · ${res.type.charAt(0).toUpperCase()}${res.type.slice(1)}`,
         maxUnits: res.maxUnits,
         resourceType: res.type,
         totalMinutes: rTotal,
+        actualTotalMinutes: rAct,
+        remainingTotalMinutes: rRem,
         bucketMinutes: totals,
+        actualBucketMinutes: acts,
+        remainingBucketMinutes: rems,
         bucketCapacityMinutes: caps,
         overallocatedBuckets: overs,
         hasOverallocation: hasOver,
@@ -483,30 +651,52 @@ export function buildTimePhasedGrid(
       if (task.summary) continue;
       const children: UsageDetailRow[] = [];
       const tMins = Array.from({ length: numBuckets }, () => 0);
+      const tAct = Array.from({ length: numBuckets }, () => 0);
+      const tRem = Array.from({ length: numBuckets }, () => 0);
       const tOvers = Array.from({ length: numBuckets }, () => false);
       let tTotal = 0;
+      let tActTotal = 0;
+      let tRemTotal = 0;
 
       for (const asn of project.assignments.filter((a) => a.taskId === task.id)) {
         const res = resMap.get(asn.resourceId);
-        const bMins = asnBuckets.get(asn.id);
-        if (!res || !bMins) continue;
+        const bWork = asnWorkBuckets.get(asn.id);
+        if (!res || !bWork) continue;
+        const bAct = asnActualBuckets.get(asn.id)!;
+        const bRem = asnRemBuckets.get(asn.id)!;
+        const bDates = asnIsoDatesByBucket.get(asn.id)!;
         const rOvers = resBucketOver.get(res.id) ?? [];
-        const cOvers = bMins.map((m, i) => Boolean(rOvers[i]) && m > 0);
+        const cOvers = bWork.map((m, i) => Boolean(rOvers[i]) && m > 0);
+        const canEditRem = bDates.map((list) => list.length > 0);
+        const canEditWork = bDates.map((list, i) => list.length > 0 && !(bAct[i] > 0 && bRem[i] === 0));
+
         for (let i = 0; i < numBuckets; i++) {
-          tMins[i] += bMins[i];
+          tMins[i] += bWork[i];
+          tAct[i] += bAct[i];
+          tRem[i] += bRem[i];
           if (cOvers[i]) tOvers[i] = true;
         }
         tTotal += asnTotals.get(asn.id) ?? 0;
+        tActTotal += asnActualTotals.get(asn.id) ?? 0;
+        tRemTotal += asnRemTotals.get(asn.id) ?? 0;
         children.push({
           assignmentId: asn.id,
           taskId: task.id,
           taskName: task.name,
           resourceId: res.id,
           resourceName: res.name,
+          displayId: formatResourceId(res.id),
           units: asn.units,
           contour: asn.contour,
           totalMinutes: asnTotals.get(asn.id) ?? 0,
-          bucketMinutes: [...bMins],
+          actualTotalMinutes: asnActualTotals.get(asn.id) ?? 0,
+          remainingTotalMinutes: asnRemTotals.get(asn.id) ?? 0,
+          bucketMinutes: [...bWork],
+          actualBucketMinutes: [...bAct],
+          remainingBucketMinutes: [...bRem],
+          bucketIsoDates: bDates,
+          bucketCanEditWork: canEditWork,
+          bucketCanEditRemaining: canEditRem,
           overallocatedBuckets: cOvers,
         });
       }
@@ -515,24 +705,33 @@ export function buildTimePhasedGrid(
       if (overallocatedOnly && !hasOver) continue;
 
       grandTotal += tTotal;
+      grandAct += tActTotal;
+      grandRem += tRemTotal;
       for (let i = 0; i < numBuckets; i++) {
         bucketTotals[i] += tMins[i];
+        bucketActTotals[i] += tAct[i];
+        bucketRemTotals[i] += tRem[i];
         if (tOvers[i]) overCellCount += 1;
       }
 
       const sub = task.milestone
         ? 'Milestone'
-        : `${task.durationDays}d · ${task.percentComplete}%`;
+        : `${task.durationDays}d · ${task.percentComplete}%${task.effortDriven ? ' · Effort' : ''}`;
 
       rows.push({
         kind: 'task',
         entityId: task.id,
+        displayId: formatTaskId(task.id),
         code: task.wbs || String(task.id),
         name: task.name,
         subtitle: sub,
         maxUnits: 1,
         totalMinutes: tTotal,
+        actualTotalMinutes: tActTotal,
+        remainingTotalMinutes: tRemTotal,
         bucketMinutes: tMins,
+        actualBucketMinutes: tAct,
+        remainingBucketMinutes: tRem,
         bucketCapacityMinutes: Array.from({ length: numBuckets }, () => 0),
         overallocatedBuckets: tOvers,
         hasOverallocation: hasOver,
@@ -547,8 +746,98 @@ export function buildTimePhasedGrid(
     buckets,
     rows,
     grandTotalMinutes: grandTotal,
+    grandActualMinutes: grandAct,
+    grandRemainingMinutes: grandRem,
     bucketTotalsMinutes: bucketTotals,
+    bucketActualTotalsMinutes: bucketActTotals,
+    bucketRemainingTotalsMinutes: bucketRemTotals,
     overallocatedCellCount: overCellCount,
+  };
+}
+
+/**
+ * Apply an inline edit to a child assignment's time-phased `remaining_work` or `work` bucket.
+ * Preserves actual work, distributes week/month edits proportionally across active days,
+ * and recalculates task `% Complete` from updated total work vs actual work.
+ */
+export function applyAssignmentBucketWorkEdit(
+  project: ProjectData,
+  assignmentId: number,
+  targetIsoDates: string[],
+  field: 'work' | 'remaining_work',
+  newHours: number,
+  hoursPerDay = 8,
+  workingWeekdays: number[] = [1, 2, 3, 4, 5]
+): {
+  assignments: AssignmentItem[];
+  taskPercentComplete: number;
+  taskId: number;
+} | null {
+  const asn = project.assignments.find((a) => a.id === assignmentId);
+  if (!asn || targetIsoDates.length === 0) return null;
+  const task = project.tasks.find((t) => t.id === asn.taskId);
+  if (!task || task.summary || task.milestone) return null;
+
+  const holidaySet = new Set(project.holidays);
+  const weekdaySet = new Set(workingWeekdays.length ? workingWeekdays : [1, 2, 3, 4, 5]);
+  const minsPerDay = Math.max(60, Math.round((hoursPerDay || 8) * 60));
+  const plan = computeDailyAssignmentPlan(asn, task, project.startDate, holidaySet, weekdaySet, minsPerDay);
+
+  const validDates = targetIsoDates.filter((iso) => Object.prototype.hasOwnProperty.call(plan.actualByDay, iso));
+  if (validDates.length === 0) return null;
+
+  const bucketActual = validDates.reduce((s, iso) => s + (plan.actualByDay[iso] ?? 0), 0);
+  const targetMinutes = Math.max(0, Math.round(newHours * 60));
+
+  let desiredRemainingTotal: number;
+  if (field === 'remaining_work') {
+    desiredRemainingTotal = targetMinutes;
+  } else {
+    // Work cannot drop below already performed actual work
+    if (bucketActual > 0 && validDates.every((iso) => (plan.remainingByDay[iso] ?? 0) === 0)) {
+      return null;
+    }
+    const clampedWork = Math.max(bucketActual, targetMinutes);
+    desiredRemainingTotal = clampedWork - bucketActual;
+  }
+
+  const nextRemainingByDay: Record<string, number> = { ...(asn.remainingWorkByDay ?? {}) };
+  if (validDates.length === 1) {
+    nextRemainingByDay[validDates[0]] = desiredRemainingTotal;
+  } else {
+    const existingWeights = validDates.map((iso) => plan.remainingByDay[iso] ?? 0);
+    const weightSum = existingWeights.reduce((a, b) => a + b, 0);
+    const fallbackWeights =
+      weightSum > 0
+        ? existingWeights
+        : validDates.map((iso) => Math.max(1, plan.workByDay[iso] ?? 0));
+    const distributed = allocateIntegerMinutes(desiredRemainingTotal, fallbackWeights);
+    for (let i = 0; i < validDates.length; i++) {
+      nextRemainingByDay[validDates[i]] = distributed[i];
+    }
+  }
+
+  const nextAssignments = project.assignments.map((a) =>
+    a.id === assignmentId ? { ...a, remainingWorkByDay: nextRemainingByDay } : a
+  );
+
+  // Recompute task percent complete across all assignments on this task
+  let taskAct = 0;
+  let taskWork = 0;
+  for (const a of nextAssignments) {
+    if (a.taskId !== task.id) continue;
+    const p2 = computeDailyAssignmentPlan(a, task, project.startDate, holidaySet, weekdaySet, minsPerDay);
+    for (const iso of p2.isoDates) {
+      taskAct += p2.actualByDay[iso] ?? 0;
+      taskWork += p2.workByDay[iso] ?? 0;
+    }
+  }
+  const nextPct = taskWork > 0 ? Math.max(0, Math.min(100, Math.round((taskAct / taskWork) * 100))) : task.percentComplete;
+
+  return {
+    assignments: nextAssignments,
+    taskPercentComplete: nextPct,
+    taskId: task.id,
   };
 }
 
@@ -557,61 +846,101 @@ function escapeCsvCell(value: string): string {
   return value;
 }
 
-export function exportUsageCsv(grid: TimePhasedGrid, dateFormat?: string): string {
+export function exportUsageCsv(
+  grid: TimePhasedGrid,
+  dateFormat?: string,
+  detailRows: UsageDetailField[] = DEFAULT_USAGE_DETAIL_ROWS
+): string {
+  const activeDetails: UsageDetailField[] = detailRows.length > 0 ? detailRows : ['work'];
   const lines: string[] = [];
   const header = [
+    'ID',
     'Row Type',
-    'Code',
     'Name',
-    'Detail',
+    'Metric',
+    'Info',
     'Total (h)',
     ...grid.buckets.map((b) => formatBucketHeader(b, grid.timescale, dateFormat).join(' ')),
   ];
   lines.push(header.map(escapeCsvCell).join(','));
 
+  const pickParent = (p: UsageParentRow, d: UsageDetailField) => {
+    if (d === 'actual_work') return { tot: p.actualTotalMinutes, arr: p.actualBucketMinutes };
+    if (d === 'remaining_work') return { tot: p.remainingTotalMinutes, arr: p.remainingBucketMinutes };
+    return { tot: p.totalMinutes, arr: p.bucketMinutes };
+  };
+  const pickChild = (c: UsageDetailRow, d: UsageDetailField) => {
+    if (d === 'actual_work') return { tot: c.actualTotalMinutes, arr: c.actualBucketMinutes };
+    if (d === 'remaining_work') return { tot: c.remainingTotalMinutes, arr: c.remainingBucketMinutes };
+    return { tot: c.totalMinutes, arr: c.bucketMinutes };
+  };
+
   for (const parent of grid.rows) {
     const pType = parent.kind === 'resource' ? 'Resource' : 'Task';
-    lines.push(
-      [
-        pType,
-        parent.code,
-        parent.name,
-        parent.subtitle,
-        (parent.totalMinutes / 60).toFixed(2),
-        ...parent.bucketMinutes.map((m) => (m > 0 ? (m / 60).toFixed(2) : '')),
-      ]
-        .map(escapeCsvCell)
-        .join(',')
-    );
-    for (const child of parent.children) {
-      const name = parent.kind === 'resource' ? child.taskName : child.resourceName;
+    for (const metric of activeDetails) {
+      const { tot, arr } = pickParent(parent, metric);
       lines.push(
         [
-          'Assignment',
-          String(parent.kind === 'resource' ? child.taskId : child.resourceId),
-          `  ${name}`,
-          `${Math.round(child.units * 100)}% (${child.contour})`,
-          (child.totalMinutes / 60).toFixed(2),
-          ...child.bucketMinutes.map((m) => (m > 0 ? (m / 60).toFixed(2) : '')),
+          parent.displayId,
+          pType,
+          parent.name,
+          USAGE_DETAIL_FULL_LABELS[metric],
+          parent.subtitle,
+          (tot / 60).toFixed(2),
+          ...arr.map((m) => (m > 0 ? (m / 60).toFixed(2) : '')),
         ]
           .map(escapeCsvCell)
           .join(',')
       );
     }
+    for (const child of parent.children) {
+      const name = parent.kind === 'resource' ? child.taskName : child.resourceName;
+      for (const metric of activeDetails) {
+        const { tot, arr } = pickChild(child, metric);
+        lines.push(
+          [
+            child.displayId,
+            'Assignment',
+            `  ${name}`,
+            USAGE_DETAIL_FULL_LABELS[metric],
+            `${Math.round(child.units * 100)}% (${child.contour})`,
+            (tot / 60).toFixed(2),
+            ...arr.map((m) => (m > 0 ? (m / 60).toFixed(2) : '')),
+          ]
+            .map(escapeCsvCell)
+            .join(',')
+        );
+      }
+    }
   }
 
-  lines.push(
-    [
-      'Total',
-      '',
-      'Grand Total',
-      '',
-      (grid.grandTotalMinutes / 60).toFixed(2),
-      ...grid.bucketTotalsMinutes.map((m) => (m > 0 ? (m / 60).toFixed(2) : '')),
-    ]
-      .map(escapeCsvCell)
-      .join(',')
-  );
+  for (const metric of activeDetails) {
+    const tot =
+      metric === 'actual_work'
+        ? grid.grandActualMinutes
+        : metric === 'remaining_work'
+          ? grid.grandRemainingMinutes
+          : grid.grandTotalMinutes;
+    const arr =
+      metric === 'actual_work'
+        ? grid.bucketActualTotalsMinutes
+        : metric === 'remaining_work'
+          ? grid.bucketRemainingTotalsMinutes
+          : grid.bucketTotalsMinutes;
+    lines.push(
+      [
+        '',
+        'Total',
+        'Grand Total',
+        USAGE_DETAIL_FULL_LABELS[metric],
+        '',
+        (tot / 60).toFixed(2),
+        ...arr.map((m) => (m > 0 ? (m / 60).toFixed(2) : '')),
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
 
   return lines.join('\n');
 }

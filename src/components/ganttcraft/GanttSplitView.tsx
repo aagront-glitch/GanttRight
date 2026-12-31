@@ -1090,6 +1090,26 @@ export function GanttSplitView({
                 </div>
 
                 <label className="block space-y-1">
+                  <span style={{ color: tokens.muted }}>Scheduling Mode</span>
+                  <select
+                    disabled={selectedTask.summary || selectedTask.milestone}
+                    value={selectedTask.effortDriven ? 'effort' : 'schedule'}
+                    onChange={(e) => {
+                      const eff = e.target.value === 'effort';
+                      onEditTask(selectedTask.id, {
+                        effortDriven: eff,
+                        scheduleMode: eff ? 'fixed_work' : 'fixed_duration',
+                      });
+                    }}
+                    className="w-full px-2 py-1.5 border rounded cursor-pointer disabled:opacity-50"
+                    style={{ borderColor: tokens.border, background: tokens.surfaceAlt }}
+                  >
+                    <option value="schedule">Schedule Driven (fixed duration)</option>
+                    <option value="effort">Effort Driven (resources change duration)</option>
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
                   <span style={{ color: tokens.muted }}>Constraint</span>
                   <select
                     value={selectedTask.constraintType}

@@ -170,15 +170,18 @@ class TestTimePhasedGrid(unittest.TestCase):
         Scheduler(p).schedule()
 
         grid = build_timephased_grid(p, mode="resource", timescale=TimeScale.DAY)
-        csv_text = export_usage_csv(grid)
+        csv_text = export_usage_csv(grid, detail_rows=["work"])
         rows = list(csv.reader(io.StringIO(csv_text)))
-        self.assertEqual(rows[0][:5], ["Row Type", "Code", "Name", "Detail", "Total (h)"])
-        self.assertEqual(rows[1][0], "Resource")
+        self.assertEqual(rows[0][:6], ["ID", "Row Type", "Name", "Metric", "Info", "Total (h)"])
+        self.assertEqual(rows[1][0], "RES-001")
+        self.assertEqual(rows[1][1], "Resource")
         self.assertEqual(rows[1][2], "Sam")
-        self.assertEqual(rows[1][4], "8.00")
-        self.assertEqual(rows[2][0], "Assignment")
-        self.assertEqual(rows[-1][0], "Total")
-        self.assertEqual(rows[-1][4], "8.00")
+        self.assertEqual(rows[1][3], "Work")
+        self.assertEqual(rows[1][5], "8.00")
+        self.assertEqual(rows[2][0], "1")
+        self.assertEqual(rows[2][1], "Assignment")
+        self.assertEqual(rows[-1][1], "Total")
+        self.assertEqual(rows[-1][5], "8.00")
 
     def test_generate_buckets_edge_cases(self) -> None:
         self.assertEqual(generate_buckets(date(2026, 1, 5), date(2026, 1, 4), TimeScale.DAY), [])
@@ -228,7 +231,7 @@ class TestTimePhasedGrid(unittest.TestCase):
         Scheduler(p).schedule()
         grid = build_timephased_grid(p, mode="resource", timescale=TimeScale.DAY)
         rows = list(csv.reader(io.StringIO(export_usage_csv(grid, date_format="iso"))))
-        self.assertEqual(rows[0][5], "2026-01-05")
+        self.assertEqual(rows[0][6], "2026-01-05")
 
     def test_usage_config_persistence_and_interactive_left_columns(self) -> None:
         import tempfile
@@ -253,9 +256,8 @@ class TestTimePhasedGrid(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         widget_src = (root / "ganttcraft" / "ui" / "usage_grid_widget.py").read_text(encoding="utf-8")
         self.assertIn("setStretchLastSection(False)", widget_src)
-        self.assertIn("hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)", widget_src)
-        self.assertIn("hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)", widget_src)
-        self.assertIn("hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)", widget_src)
+        self.assertIn("for c in range(5):", widget_src)
+        self.assertIn("hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)", widget_src)
         self.assertIn("sectionResized.connect", widget_src)
 
         ribbon_src = (root / "ganttcraft" / "ui" / "ribbon.py").read_text(encoding="utf-8")
@@ -312,6 +314,106 @@ class TestTimePhasedGrid(unittest.TestCase):
         main_src = (root / "ganttcraft" / "ui" / "main_window.py").read_text(encoding="utf-8")
         self.assertIn("self.ribbon.set_table_columns_enabled(idx in (0, 2, 3, 5, 6))", main_src)
         self.assertIn("def open_table_columns", main_src)
+
+    def test_ids_actual_remaining_editing_effort_driven_and_task_dialog(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from ganttcraft.core.models import ScheduleMode
+        from ganttcraft.core.timephased import (
+            apply_assignment_bucket_work_edit,
+            format_resource_id,
+            format_task_id,
+        )
+        from ganttcraft.io.config_store import AppConfig, load_config, save_config
+
+        # 1. ID formatting rules
+        self.assertEqual(format_resource_id(1), "RES-001")
+        self.assertEqual(format_resource_id(42), "RES-042")
+        self.assertEqual(format_resource_id(123), "RES-123")
+        self.assertEqual(format_task_id(1), "1")
+        self.assertEqual(format_task_id(12), "12")
+
+        # 2. Stacked Work / Actual Work / Remaining Work split chronologically from percent_complete
+        p = self._make_project()
+        r = Resource(id=7, name="Maya", resource_type=ResourceType.WORK, max_units=1.0)
+        t = Task(id=3, name="Build API", duration_minutes=960, percent_complete=50)  # 2 days = 16h
+        p.resources = [r]
+        p.tasks = [t]
+        p.assignments = [Assignment(id=1, task_id=3, resource_id=7, units=1.0)]
+        Scheduler(p).schedule()
+
+        grid = build_timephased_grid(p, mode="resource", timescale=TimeScale.DAY)
+        parent = grid.rows[0]
+        self.assertEqual(parent.display_id, "RES-007")
+        self.assertEqual(parent.total_minutes, 960)
+        self.assertEqual(parent.actual_total_minutes, 480)
+        self.assertEqual(parent.remaining_total_minutes, 480)
+        child = parent.children[0]
+        self.assertEqual(child.display_id, "3")
+        # Day 1 is strictly completed (8h actual, 0h rem) -> Work locked, Remaining still editable
+        self.assertFalse(child.bucket_can_edit_work[0])
+        self.assertTrue(child.bucket_can_edit_remaining[0])
+        # Day 2 is future (0h actual, 8h rem) -> both editable
+        self.assertTrue(child.bucket_can_edit_work[1])
+        self.assertTrue(child.bucket_can_edit_remaining[1])
+
+        # Attempting to edit Work on strictly completed day 1 returns None
+        self.assertIsNone(
+            apply_assignment_bucket_work_edit(p, 1, child.bucket_iso_dates[0], "work", 12.0)
+        )
+
+        # Editing Remaining Work on future day 2 from 8h -> 12h updates task % complete (8 / 20 = 40%)
+        edited = apply_assignment_bucket_work_edit(p, 1, child.bucket_iso_dates[1], "remaining_work", 12.0)
+        self.assertIsNotNone(edited)
+        task_id, next_rem, new_pct = edited  # type: ignore[misc]
+        self.assertEqual(task_id, 3)
+        self.assertEqual(next_rem[child.bucket_iso_dates[1][0]], 720)
+        self.assertEqual(new_pct, 40)
+
+        # 3. Effort-driven vs schedule-driven resource scaling
+        p2 = self._make_project()
+        r1 = Resource(id=1, name="A", resource_type=ResourceType.WORK, max_units=1.0)
+        r2 = Resource(id=2, name="B", resource_type=ResourceType.WORK, max_units=1.0)
+        t_eff = Task(id=1, name="Effort", duration_minutes=960, work_minutes=960, effort_driven=True, schedule_mode=ScheduleMode.FIXED_WORK)
+        t_sch = Task(id=2, name="Sched", duration_minutes=960, work_minutes=960, effort_driven=False, schedule_mode=ScheduleMode.FIXED_DURATION)
+        p2.resources = [r1, r2]
+        p2.tasks = [t_eff, t_sch]
+        p2.assignments = [
+            Assignment(id=1, task_id=1, resource_id=1, units=1.0),
+            Assignment(id=2, task_id=1, resource_id=2, units=1.0),
+            Assignment(id=3, task_id=2, resource_id=1, units=1.0),
+            Assignment(id=4, task_id=2, resource_id=2, units=1.0),
+        ]
+        p2.recalculate_task_effort(t_eff)
+        p2.recalculate_task_effort(t_sch)
+        self.assertEqual(t_eff.duration_minutes, 480)  # 2 resources halve duration
+        self.assertEqual(t_sch.duration_minutes, 960)  # fixed duration stays 2 days
+        self.assertEqual(t_sch.work_minutes, 1920)
+
+        # 4. Config persistence of usage_detail_rows and usage_left_col_widths_5
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg = AppConfig(
+                usage_left_col_widths_5=[80, 230, 90, 76, 140],
+                usage_detail_rows=["work", "remaining_work"],
+            )
+            save_config(cfg, cfg_path)
+            loaded = load_config(cfg_path)
+            self.assertEqual(loaded.usage_left_col_widths_5, [80, 230, 90, 76, 140])
+            self.assertEqual(loaded.usage_detail_rows, ["work", "remaining_work"])
+
+        # 5. MainWindow opens floating, moveable, modeless TaskDetailsDialog on usage task click
+        root = Path(__file__).resolve().parent.parent
+        dlg_src = (root / "ganttcraft" / "ui" / "task_details_dialog.py").read_text(encoding="utf-8")
+        self.assertIn("self.setModal(False)", dlg_src)
+        self.assertIn("Qt.WindowType.Tool", dlg_src)
+        self.assertIn("_HeaderDragFilter", dlg_src)
+        main_src = (root / "ganttcraft" / "ui" / "main_window.py").read_text(encoding="utf-8")
+        usage_handler = main_src.split("def _on_usage_task_selected", 1)[1].split("def _export_usage_csv", 1)[0]
+        self.assertIn("dlg = TaskDetailsDialog(", usage_handler)
+        self.assertIn("self._usage_task_dialog.show()", usage_handler)
+        self.assertNotIn("dlg.exec()", usage_handler)
+        self.assertIn("_on_usage_bucket_work_edited", main_src)
 
 
 if __name__ == "__main__":

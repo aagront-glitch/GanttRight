@@ -198,6 +198,8 @@ class Assignment:
     work_minutes: Optional[int] = None
     contour: ContourType = ContourType.FLAT
     fixed_cost: float = 0.0
+    actual_work_by_day: Dict[str, int] = field(default_factory=dict)
+    remaining_work_by_day: Dict[str, int] = field(default_factory=dict)
 
     def contour_weights(self, buckets: int) -> List[float]:
         """Return normalized allocation weights across N time buckets."""

@@ -3,15 +3,18 @@ import { ChevronDown, ChevronRight, Download } from 'lucide-react';
 import {
   buildTimePhasedGrid,
   DATE_FORMAT_OPTIONS,
+  DEFAULT_USAGE_DETAIL_ROWS,
   exportUsageCsv,
   formatBucketHeader,
   formatHours,
   formatUtilizationPct,
   resolveDateFormat,
   suggestedColumnWidth,
+  USAGE_DETAIL_FULL_LABELS,
+  USAGE_DETAIL_LABELS,
   type UsageTimeScale,
 } from '../../ganttcraft/timephased';
-import type { ProjectData, ThemeTokens } from '../../ganttcraft/types';
+import type { ProjectData, ThemeTokens, UsageDetailField } from '../../ganttcraft/types';
 
 interface UsageGridViewProps {
   mode: 'resource' | 'task';
@@ -21,15 +24,25 @@ interface UsageGridViewProps {
   tokens: ThemeTokens;
   timescale: UsageTimeScale;
   dateFormats: Record<UsageTimeScale, string>;
-  leftColWidths: [number, number, number];
+  leftColWidths: [number, number, number, number, number];
+  detailRows: UsageDetailField[];
   hiddenLeftCols?: string[];
   expandSignal?: { kind: 'expand' | 'collapse'; seq: number } | null;
   onTimescaleChange: (scale: UsageTimeScale) => void;
   onDateFormatChange: (scale: UsageTimeScale, fmt: string) => void;
-  onLeftColWidthsChange: (widths: [number, number, number]) => void;
-  onSelectTask?: (taskId: number) => void;
+  onLeftColWidthsChange: (widths: [number, number, number, number, number]) => void;
+  onDetailRowsChange: (rows: UsageDetailField[]) => void;
+  onEditBucketWork?: (
+    assignmentId: number,
+    targetIsoDates: string[],
+    field: 'work' | 'remaining_work',
+    newHours: number
+  ) => void;
+  onOpenTaskDetails?: (taskId: number) => void;
   onNotify?: (msg: string) => void;
 }
+
+const ALL_DETAIL_FIELDS: UsageDetailField[] = ['work', 'actual_work', 'remaining_work'];
 
 export function UsageGridView({
   mode,
@@ -40,22 +53,32 @@ export function UsageGridView({
   timescale,
   dateFormats,
   leftColWidths,
+  detailRows,
   hiddenLeftCols = [],
   expandSignal,
   onTimescaleChange,
   onDateFormatChange,
   onLeftColWidthsChange,
-  onSelectTask,
+  onDetailRowsChange,
+  onEditBucketWork,
+  onOpenTaskDetails,
   onNotify,
 }: UsageGridViewProps) {
   const [displayMode, setDisplayMode] = useState<'hours' | 'units'>('hours');
   const [overallocatedOnly, setOverallocatedOnly] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const [didInitExpand, setDidInitExpand] = useState(false);
+  const [editingCell, setEditingCell] = useState<{
+    assignmentId: number;
+    bucketIdx: number;
+    field: 'work' | 'remaining_work';
+    draft: string;
+  } | null>(null);
 
-  const dragRef = useRef<{ colIdx: 0 | 1 | 2; startX: number; startW: number } | null>(null);
-
+  const dragRef = useRef<{ colIdx: 0 | 1 | 2 | 3 | 4; startX: number; startW: number } | null>(null);
   const activeFormat = resolveDateFormat(timescale, dateFormats[timescale]);
+  const activeDetails: UsageDetailField[] =
+    detailRows.length > 0 ? ALL_DETAIL_FIELDS.filter((f) => detailRows.includes(f)) : DEFAULT_USAGE_DETAIL_ROWS;
 
   const grid = useMemo(
     () =>
@@ -92,7 +115,7 @@ export function UsageGridView({
       if (!drag) return;
       const delta = e.clientX - drag.startX;
       const nextW = Math.max(48, Math.min(560, Math.round(drag.startW + delta)));
-      const next: [number, number, number] = [...leftColWidths];
+      const next: [number, number, number, number, number] = [...leftColWidths];
       next[drag.colIdx] = nextW;
       onLeftColWidthsChange(next);
     };
@@ -109,7 +132,7 @@ export function UsageGridView({
     };
   }, [leftColWidths, onLeftColWidthsChange]);
 
-  const startResize = (colIdx: 0 | 1 | 2, e: React.PointerEvent) => {
+  const startResize = (colIdx: 0 | 1 | 2 | 3 | 4, e: React.PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
     dragRef.current = { colIdx, startX: e.clientX, startW: leftColWidths[colIdx] };
@@ -126,8 +149,27 @@ export function UsageGridView({
     });
   };
 
+  const toggleDetailField = (field: UsageDetailField) => {
+    const has = activeDetails.includes(field);
+    if (has && activeDetails.length <= 1) return; // keep at least 1 detail metric visible
+    const next = has
+      ? activeDetails.filter((f) => f !== field)
+      : ALL_DETAIL_FIELDS.filter((f) => f === field || activeDetails.includes(f));
+    onDetailRowsChange(next);
+  };
+
+  const commitEdit = (targetIsoDates: string[]) => {
+    if (!editingCell) return;
+    const raw = editingCell.draft.trim().replace(/h$/i, '');
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      onEditBucketWork?.(editingCell.assignmentId, targetIsoDates, editingCell.field, parsed);
+    }
+    setEditingCell(null);
+  };
+
   const handleExportCsv = () => {
-    const csv = exportUsageCsv(grid, activeFormat);
+    const csv = exportUsageCsv(grid, activeFormat, activeDetails);
     const suffix = mode === 'resource' ? 'resource_usage' : 'task_usage';
     const safeTitle = (project.title || 'project').replace(/[^a-zA-Z0-9_-]+/g, '_');
     const filename = `${safeTitle}_${suffix}_${timescale}.csv`;
@@ -145,37 +187,51 @@ export function UsageGridView({
 
   const colW = suggestedColumnWidth(timescale, activeFormat);
   const isDark = tokens.windowBg === '#1E1E1E';
+  const showIdCol = !hiddenLeftCols.includes('id');
+  const showDetailsCol = !hiddenLeftCols.includes('details');
   const showWorkCol = !hiddenLeftCols.includes('work');
   const showInfoCol = !hiddenLeftCols.includes('info');
-  const lastVisibleLeftIdx: 0 | 1 | 2 = showInfoCol ? 2 : showWorkCol ? 1 : 0;
-  const leftOffset0 = 0;
-  const leftOffset1 = leftColWidths[0];
-  const leftOffset2 = leftColWidths[0] + (showWorkCol ? leftColWidths[1] : 0);
-  const leftTotalWidth =
-    leftColWidths[0] +
-    (showWorkCol ? leftColWidths[1] : 0) +
-    (showInfoCol ? leftColWidths[2] : 0);
+
+  const visibleCols: Array<{
+    idx: 0 | 1 | 2 | 3 | 4;
+    key: 'id' | 'name' | 'details' | 'work' | 'info';
+    label: string;
+    align: string;
+    width: number;
+  }> = [
+    ...(showIdCol ? [{ idx: 0 as const, key: 'id' as const, label: 'ID', align: 'text-left', width: leftColWidths[0] }] : []),
+    { idx: 1 as const, key: 'name' as const, label: mode === 'resource' ? 'Resource / Task' : 'Task / Resource', align: 'text-left', width: leftColWidths[1] },
+    ...(showDetailsCol ? [{ idx: 2 as const, key: 'details' as const, label: 'Details', align: 'text-left', width: leftColWidths[2] }] : []),
+    ...(showWorkCol ? [{ idx: 3 as const, key: 'work' as const, label: 'Total', align: 'text-right', width: leftColWidths[3] }] : []),
+    ...(showInfoCol ? [{ idx: 4 as const, key: 'info' as const, label: 'Info', align: 'text-left', width: leftColWidths[4] }] : []),
+  ];
+
+  let runningLeft = 0;
+  const colPositions = visibleCols.map((c) => {
+    const pos = runningLeft;
+    runningLeft += c.width;
+    return { ...c, left: pos };
+  });
+  const leftTotalWidth = runningLeft;
+  const lastVisibleKey = colPositions[colPositions.length - 1]?.key;
   const leftDividerShadow = isDark
     ? '2px 0 0 rgba(255,255,255,0.08)'
     : '2px 0 0 rgba(0,0,0,0.06)';
-  const overBg = tokens.windowBg === '#1E1E1E' ? 'rgba(241, 112, 123, 0.22)' : 'rgba(197, 15, 31, 0.12)';
+  const overBg = isDark ? 'rgba(241, 112, 123, 0.22)' : 'rgba(197, 15, 31, 0.12)';
+  const actualColor = isDark ? '#7AD3A1' : '#1D6F42';
+  const remainingColor = isDark ? '#7CC4FA' : '#0F6CBD';
   const resCapMap = new Map(
     grid.rows.filter((r) => r.kind === 'resource').map((r) => [r.entityId, r.bucketCapacityMinutes])
   );
   const showUnits = mode === 'resource' && displayMode === 'units';
   const totalLabel = formatHours(grid.grandTotalMinutes, false);
-
-  const visibleLeftHeaders = [
-    { idx: 0 as const, label: mode === 'resource' ? 'Resource / Task' : 'Task / Resource', left: leftOffset0, align: 'text-left' },
-    ...(showWorkCol ? [{ idx: 1 as const, label: 'Work', left: leftOffset1, align: 'text-right' }] : []),
-    ...(showInfoCol ? [{ idx: 2 as const, label: 'Info', left: leftOffset2, align: 'text-left' }] : []),
-  ];
+  const rowSpanCount = activeDetails.length;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden" style={{ background: tokens.windowBg, color: tokens.text }}>
       {/* View Toolbar */}
       <div
-        className="px-3 py-2 border-b flex flex-wrap items-center gap-3 text-xs shrink-0"
+        className="px-3 py-2 border-b flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs shrink-0"
         style={{ background: tokens.surfaceAlt, borderColor: tokens.border }}
       >
         <div className="flex items-center gap-2">
@@ -189,14 +245,34 @@ export function UsageGridView({
               fontWeight: grid.overallocatedCellCount > 0 ? 600 : 400,
             }}
           >
-            · {totalLabel} total work ·{' '}
+            · {totalLabel} work ({formatHours(grid.grandActualMinutes, false)} act · {formatHours(grid.grandRemainingMinutes, false)} rem) ·{' '}
             {grid.overallocatedCellCount > 0
-              ? `${grid.overallocatedCellCount} overallocated ${grid.overallocatedCellCount === 1 ? 'period' : 'periods'}`
+              ? `${grid.overallocatedCellCount} overalloc`
               : 'No overallocations'}
           </span>
         </div>
 
         <div className="flex-1" />
+
+        {/* Stacked Detail Metric Selector */}
+        <div className="inline-flex items-center gap-2 border rounded px-2 py-0.5" style={{ background: tokens.surface, borderColor: tokens.border }}>
+          <span className="text-[11px] font-medium" style={{ color: tokens.muted }}>Details:</span>
+          {ALL_DETAIL_FIELDS.map((field) => {
+            const checked = activeDetails.includes(field);
+            return (
+              <label key={field} className="inline-flex items-center gap-1 text-[11px] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={checked && activeDetails.length <= 1}
+                  onChange={() => toggleDetailField(field)}
+                  className="cursor-pointer disabled:cursor-not-allowed"
+                />
+                <span>{USAGE_DETAIL_FULL_LABELS[field]}</span>
+              </label>
+            );
+          })}
+        </div>
 
         <label className="inline-flex items-center gap-1.5" style={{ color: tokens.muted }}>
           <span>View by:</span>
@@ -303,9 +379,9 @@ export function UsageGridView({
             }}
           >
             <colgroup>
-              <col style={{ width: leftColWidths[0] }} />
-              {showWorkCol && <col style={{ width: leftColWidths[1] }} />}
-              {showInfoCol && <col style={{ width: leftColWidths[2] }} />}
+              {colPositions.map((col) => (
+                <col key={col.key} style={{ width: col.width }} />
+              ))}
               {grid.buckets.map((b) => (
                 <col key={b.key} style={{ width: colW }} />
               ))}
@@ -313,36 +389,35 @@ export function UsageGridView({
 
             <thead className="sticky top-0 z-20">
               <tr style={{ background: tokens.surfaceAlt, color: tokens.muted }}>
-                {visibleLeftHeaders.map(({ idx, label, left: leftPos, align: alignClass }) => (
-                    <th
-                      key={label}
-                      className={`sticky z-30 h-[42px] px-2 font-semibold border-b border-r select-none ${alignClass}`}
-                      style={{
-                        left: leftPos,
-                        width: leftColWidths[idx],
-                        minWidth: leftColWidths[idx],
-                        maxWidth: leftColWidths[idx],
-                        background: tokens.surfaceAlt,
-                        borderColor: tokens.border,
-                        boxShadow: idx === lastVisibleLeftIdx ? leftDividerShadow : undefined,
-                      }}
+                {colPositions.map((col) => (
+                  <th
+                    key={col.key}
+                    className={`sticky z-30 h-[42px] px-2 font-semibold border-b border-r select-none ${col.align}`}
+                    style={{
+                      left: col.left,
+                      width: col.width,
+                      minWidth: col.width,
+                      maxWidth: col.width,
+                      background: tokens.surfaceAlt,
+                      borderColor: tokens.border,
+                      boxShadow: col.key === lastVisibleKey ? leftDividerShadow : undefined,
+                    }}
+                  >
+                    <span className="block truncate">{col.label}</span>
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={`Resize ${col.label} column`}
+                      title="Drag to resize column width"
+                      onPointerDown={(e) => startResize(col.idx, e)}
+                      className="absolute right-[-3px] top-0 h-full w-[7px] cursor-col-resize z-40 group flex items-center justify-center"
                     >
-                      <span className="block truncate">{label}</span>
-                      {/* Draggable Column Resize Handle */}
-                      <div
-                        role="separator"
-                        aria-orientation="vertical"
-                        aria-label={`Resize ${label} column`}
-                        title="Drag to resize column width"
-                        onPointerDown={(e) => startResize(idx, e)}
-                        className="absolute right-[-3px] top-0 h-full w-[7px] cursor-col-resize z-40 group flex items-center justify-center"
-                      >
-                        <span
-                          className="w-[2px] h-full opacity-0 group-hover:opacity-100 transition-opacity"
-                          style={{ background: tokens.accent }}
-                        />
-                      </div>
-                    </th>
+                      <span
+                        className="w-[2px] h-full opacity-0 group-hover:opacity-100 transition-opacity"
+                        style={{ background: tokens.accent }}
+                      />
+                    </div>
+                  </th>
                 ))}
 
                 {grid.buckets.map((b) => {
@@ -373,265 +448,522 @@ export function UsageGridView({
                 const isExpanded = expandedIds.has(parent.entityId);
                 return (
                   <Fragment key={`grp-${parent.entityId}`}>
-                    <tr
-                      className="h-7"
-                      style={{ background: tokens.surfaceAlt }}
-                    >
-                      <td
-                        className="sticky left-0 z-10 px-2 border-b border-r font-semibold truncate cursor-pointer"
-                        style={{
-                          width: leftColWidths[0],
-                          background: parent.hasOverallocation ? tokens.surfaceAlt : tokens.surfaceAlt,
-                          borderColor: tokens.border,
-                          color: parent.hasOverallocation ? tokens.critical : tokens.text,
-                          boxShadow: lastVisibleLeftIdx === 0 ? leftDividerShadow : undefined,
-                        }}
-                        onClick={() => {
-                          if (parent.kind === 'task') onSelectTask?.(parent.entityId);
-                          toggleExpand(parent.entityId);
-                        }}
-                      >
-                        <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-                          <span className="shrink-0 opacity-75">
-                            {isExpanded ? (
-                              <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                            ) : (
-                              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                            )}
-                          </span>
-                          <span className="truncate">{parent.name}</span>
-                        </span>
-                      </td>
-                      {showWorkCol && (
-                        <td
-                          className="sticky z-10 px-2 text-right font-mono tabular-nums font-semibold border-b border-r truncate"
-                          style={{
-                            left: leftOffset1,
-                            width: leftColWidths[1],
-                            background: parent.hasOverallocation ? overBg : tokens.surfaceAlt,
-                            borderColor: tokens.border,
-                            color: parent.hasOverallocation ? tokens.critical : tokens.text,
-                            boxShadow: lastVisibleLeftIdx === 1 ? leftDividerShadow : undefined,
-                          }}
-                        >
-                          {formatHours(parent.totalMinutes, false)}
-                        </td>
-                      )}
-                      {showInfoCol && (
-                        <td
-                          className="sticky z-10 px-2 text-left text-[11px] border-b border-r truncate"
-                          style={{
-                            left: leftOffset2,
-                            width: leftColWidths[2],
-                            background: tokens.surfaceAlt,
-                            borderColor: tokens.border,
-                            color: tokens.muted,
-                            boxShadow: leftDividerShadow,
-                          }}
-                        >
-                          {parent.subtitle}
-                        </td>
-                      )}
+                    {activeDetails.map((metric, mIdx) => {
+                      const isFirst = mIdx === 0;
+                      const isLast = mIdx === rowSpanCount - 1;
+                      const bBorder = isLast ? `1px solid ${tokens.border}` : `1px dashed ${isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)'}`;
+                      const pTotal =
+                        metric === 'actual_work'
+                          ? parent.actualTotalMinutes
+                          : metric === 'remaining_work'
+                            ? parent.remainingTotalMinutes
+                            : parent.totalMinutes;
+                      const pBuckets =
+                        metric === 'actual_work'
+                          ? parent.actualBucketMinutes
+                          : metric === 'remaining_work'
+                            ? parent.remainingBucketMinutes
+                            : parent.bucketMinutes;
+                      const metricColor =
+                        metric === 'actual_work'
+                          ? actualColor
+                          : metric === 'remaining_work'
+                            ? remainingColor
+                            : parent.hasOverallocation
+                              ? tokens.critical
+                              : tokens.text;
 
-                      {grid.buckets.map((b, cIdx) => {
-                        const mins = parent.bucketMinutes[cIdx];
-                        const cap = parent.bucketCapacityMinutes[cIdx];
-                        const isOver = parent.overallocatedBuckets[cIdx];
-                        const txt =
-                          showUnits && parent.resourceType === 'work'
-                            ? formatUtilizationPct(mins, cap)
-                            : formatHours(mins, true);
-                        const hdrTxt = formatBucketHeader(b, timescale, activeFormat).join(' ');
-                        const tip =
-                          mins > 0
-                            ? `${parent.name} · ${hdrTxt}: ${formatHours(mins, false)}${
-                                cap > 0
-                                  ? ` / ${formatHours(cap, false)} (${formatUtilizationPct(mins, cap)})`
-                                  : ''
-                              }${isOver ? ' — OVERALLOCATED' : ''}`
-                            : undefined;
-
-                        return (
-                          <td
-                            key={b.key}
-                            title={tip}
-                            className="px-1 text-right font-mono text-[11px] tabular-nums font-semibold border-b border-r"
-                            style={{
+                      return (
+                        <tr key={`p-${parent.entityId}-${metric}`} className="h-[25px]" style={{ background: tokens.surfaceAlt }}>
+                          {colPositions.map((col) => {
+                            const commonStyle = {
+                              left: col.left,
+                              width: col.width,
+                              background: tokens.surfaceAlt,
                               borderColor: tokens.border,
-                              background: isOver
-                                ? overBg
-                                : b.isWeekend
-                                  ? tokens.weekendBg
-                                  : tokens.surfaceAlt,
-                              color: isOver ? tokens.critical : tokens.text,
-                            }}
-                          >
-                            {txt}
-                          </td>
-                        );
-                      })}
-                    </tr>
+                              borderBottom: isLast ? `1px solid ${tokens.border}` : 'none',
+                              boxShadow: col.key === lastVisibleKey ? leftDividerShadow : undefined,
+                            };
 
+                            if (col.key === 'id') {
+                              if (!isFirst) return null;
+                              return (
+                                <td
+                                  key="id"
+                                  rowSpan={rowSpanCount}
+                                  className="sticky z-10 px-2 font-mono text-[11px] border-b border-r truncate align-middle"
+                                  style={{ ...commonStyle, borderBottom: `1px solid ${tokens.border}`, color: tokens.muted }}
+                                >
+                                  {parent.displayId}
+                                </td>
+                              );
+                            }
+
+                            if (col.key === 'name') {
+                              if (!isFirst) return null;
+                              return (
+                                <td
+                                  key="name"
+                                  rowSpan={rowSpanCount}
+                                  className="sticky z-10 px-2 border-b border-r font-semibold truncate align-middle cursor-pointer"
+                                  style={{
+                                    ...commonStyle,
+                                    borderBottom: `1px solid ${tokens.border}`,
+                                    color: parent.hasOverallocation ? tokens.critical : tokens.text,
+                                  }}
+                                  title={parent.kind === 'task' ? 'Click to open Task Details' : 'Click to expand or collapse'}
+                                  onClick={() => {
+                                    if (parent.kind === 'task') {
+                                      onOpenTaskDetails?.(parent.entityId);
+                                    } else {
+                                      toggleExpand(parent.entityId);
+                                    }
+                                  }}
+                                >
+                                  <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleExpand(parent.entityId);
+                                      }}
+                                      className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer p-0.5 -ml-1 rounded"
+                                      aria-label={isExpanded ? 'Collapse row' : 'Expand row'}
+                                    >
+                                      {isExpanded ? (
+                                        <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                      ) : (
+                                        <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                      )}
+                                    </button>
+                                    <span className="truncate">{parent.name}</span>
+                                  </span>
+                                </td>
+                              );
+                            }
+
+                            if (col.key === 'details') {
+                              return (
+                                <td
+                                  key="details"
+                                  className={`sticky z-10 px-2 text-[10.5px] font-semibold border-r truncate ${metric === 'actual_work' ? 'italic' : ''}`}
+                                  style={{ ...commonStyle, borderBottom: bBorder, color: metric === 'work' ? tokens.muted : metricColor }}
+                                >
+                                  {USAGE_DETAIL_LABELS[metric]}
+                                </td>
+                              );
+                            }
+
+                            if (col.key === 'work') {
+                              return (
+                                <td
+                                  key="work"
+                                  className="sticky z-10 px-2 text-right font-mono text-[11px] tabular-nums font-semibold border-r truncate"
+                                  style={{
+                                    ...commonStyle,
+                                    borderBottom: bBorder,
+                                    background: metric === 'work' && parent.hasOverallocation ? overBg : tokens.surfaceAlt,
+                                    color: metricColor,
+                                  }}
+                                >
+                                  {formatHours(pTotal, false)}
+                                </td>
+                              );
+                            }
+
+                            if (!isFirst) return null;
+                            return (
+                              <td
+                                key="info"
+                                rowSpan={rowSpanCount}
+                                className="sticky z-10 px-2 text-left text-[11px] border-b border-r truncate align-middle"
+                                style={{ ...commonStyle, borderBottom: `1px solid ${tokens.border}`, color: tokens.muted }}
+                              >
+                                {parent.subtitle}
+                              </td>
+                            );
+                          })}
+
+                          {grid.buckets.map((b, cIdx) => {
+                            const mins = pBuckets[cIdx];
+                            const cap = parent.bucketCapacityMinutes[cIdx];
+                            const isOver = metric === 'work' && parent.overallocatedBuckets[cIdx];
+                            const txt =
+                              metric === 'work' && showUnits && parent.resourceType === 'work'
+                                ? formatUtilizationPct(mins, cap)
+                                : formatHours(mins, true);
+                            const hdrTxt = formatBucketHeader(b, timescale, activeFormat).join(' ');
+                            const tip =
+                              mins > 0
+                                ? `${parent.name} · ${USAGE_DETAIL_FULL_LABELS[metric]} · ${hdrTxt}: ${formatHours(mins, false)}${
+                                    metric === 'work' && cap > 0
+                                      ? ` / ${formatHours(cap, false)} (${formatUtilizationPct(mins, cap)})`
+                                      : ''
+                                  }${isOver ? ' — OVERALLOCATED' : ''}`
+                                : undefined;
+
+                            return (
+                              <td
+                                key={b.key}
+                                title={tip}
+                                className={`px-1 text-right font-mono text-[11px] tabular-nums font-semibold border-r ${metric === 'actual_work' ? 'italic' : ''}`}
+                                style={{
+                                  borderColor: tokens.border,
+                                  borderBottom: bBorder,
+                                  background: isOver
+                                    ? overBg
+                                    : b.isWeekend
+                                      ? tokens.weekendBg
+                                      : tokens.surfaceAlt,
+                                  color: isOver ? tokens.critical : metric === 'work' ? tokens.text : metricColor,
+                                }}
+                              >
+                                {txt}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+
+                    {/* Child Assignment Rows */}
                     {isExpanded &&
                       parent.children.map((child) => {
-                        const childLabel =
-                          parent.kind === 'resource' ? child.taskName : child.resourceName;
-                        const contourTag =
-                          child.contour !== 'flat'
-                            ? ` · ${child.contour.replace('_', ' ')}`
-                            : '';
+                        const childLabel = parent.kind === 'resource' ? child.taskName : child.resourceName;
+                        const contourTag = child.contour !== 'flat' ? ` · ${child.contour.replace('_', ' ')}` : '';
                         const info = `${Math.round(child.units * 100)}%${contourTag}`;
                         const hasOver = child.overallocatedBuckets.some(Boolean);
                         const resCaps = resCapMap.get(child.resourceId) ?? [];
 
                         return (
-                          <tr
-                            key={`c-${parent.entityId}-${child.assignmentId}`}
-                            className="h-7"
-                            style={{ background: tokens.surface }}
-                          >
-                            <td
-                              className="sticky left-0 z-10 pl-6 pr-2 border-b border-r truncate cursor-pointer"
-                              style={{
-                                width: leftColWidths[0],
-                                background: tokens.surface,
-                                borderColor: tokens.border,
-                                color: hasOver ? tokens.critical : tokens.text,
-                                boxShadow: lastVisibleLeftIdx === 0 ? leftDividerShadow : undefined,
-                              }}
-                              onClick={() => onSelectTask?.(child.taskId)}
-                            >
-                              {childLabel}
-                            </td>
-                            {showWorkCol && (
-                              <td
-                                className="sticky z-10 px-2 text-right font-mono tabular-nums border-b border-r truncate"
-                                style={{
-                                  left: leftOffset1,
-                                  width: leftColWidths[1],
-                                  background: tokens.surface,
-                                  borderColor: tokens.border,
-                                  color: tokens.text,
-                                  boxShadow: lastVisibleLeftIdx === 1 ? leftDividerShadow : undefined,
-                                }}
-                              >
-                                {formatHours(child.totalMinutes, false)}
-                              </td>
-                            )}
-                            {showInfoCol && (
-                              <td
-                                className="sticky z-10 px-2 text-[11px] border-b border-r truncate"
-                                style={{
-                                  left: leftOffset2,
-                                  width: leftColWidths[2],
-                                  background: tokens.surface,
-                                  borderColor: tokens.border,
-                                  color: tokens.muted,
-                                  boxShadow: leftDividerShadow,
-                                }}
-                              >
-                                {info}
-                              </td>
-                            )}
-
-                            {grid.buckets.map((b, cIdx) => {
-                              const mins = child.bucketMinutes[cIdx];
-                              const isOver = child.overallocatedBuckets[cIdx];
-                              const txt =
-                                showUnits && resCaps[cIdx] > 0
-                                  ? formatUtilizationPct(mins, resCaps[cIdx])
-                                  : formatHours(mins, true);
-                              const hdrTxt = formatBucketHeader(b, timescale, activeFormat).join(' ');
-                              const tip =
-                                mins > 0
-                                  ? `${child.taskName} — ${child.resourceName} · ${hdrTxt}: ${formatHours(
-                                      mins,
-                                      false
-                                    )}${isOver ? ' (resource overallocated)' : ''}`
-                                  : undefined;
+                          <Fragment key={`c-${parent.entityId}-${child.assignmentId}`}>
+                            {activeDetails.map((metric, mIdx) => {
+                              const isFirst = mIdx === 0;
+                              const isLast = mIdx === rowSpanCount - 1;
+                              const bBorder = isLast
+                                ? `1px solid ${tokens.border}`
+                                : `1px dashed ${isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)'}`;
+                              const cTotal =
+                                metric === 'actual_work'
+                                  ? child.actualTotalMinutes
+                                  : metric === 'remaining_work'
+                                    ? child.remainingTotalMinutes
+                                    : child.totalMinutes;
+                              const cBuckets =
+                                metric === 'actual_work'
+                                  ? child.actualBucketMinutes
+                                  : metric === 'remaining_work'
+                                    ? child.remainingBucketMinutes
+                                    : child.bucketMinutes;
+                              const metricColor =
+                                metric === 'actual_work'
+                                  ? actualColor
+                                  : metric === 'remaining_work'
+                                    ? remainingColor
+                                    : tokens.text;
 
                               return (
-                                <td
-                                  key={b.key}
-                                  title={tip}
-                                  className="px-1 text-right font-mono text-[11px] tabular-nums border-b border-r"
-                                  style={{
-                                    borderColor: tokens.border,
-                                    background: isOver
-                                      ? overBg
-                                      : b.isWeekend
-                                        ? tokens.weekendBg
-                                        : tokens.surface,
-                                    color: isOver ? tokens.critical : tokens.text,
-                                  }}
+                                <tr
+                                  key={`c-${parent.entityId}-${child.assignmentId}-${metric}`}
+                                  className="h-[25px]"
+                                  style={{ background: tokens.surface }}
                                 >
-                                  {txt}
-                                </td>
+                                  {colPositions.map((col) => {
+                                    const commonStyle = {
+                                      left: col.left,
+                                      width: col.width,
+                                      background: tokens.surface,
+                                      borderColor: tokens.border,
+                                      boxShadow: col.key === lastVisibleKey ? leftDividerShadow : undefined,
+                                    };
+
+                                    if (col.key === 'id') {
+                                      if (!isFirst) return null;
+                                      return (
+                                        <td
+                                          key="id"
+                                          rowSpan={rowSpanCount}
+                                          className="sticky z-10 px-2 font-mono text-[11px] border-b border-r truncate align-middle"
+                                          style={{ ...commonStyle, borderBottom: `1px solid ${tokens.border}`, color: tokens.muted }}
+                                        >
+                                          {child.displayId}
+                                        </td>
+                                      );
+                                    }
+
+                                    if (col.key === 'name') {
+                                      if (!isFirst) return null;
+                                      return (
+                                        <td
+                                          key="name"
+                                          rowSpan={rowSpanCount}
+                                          className="sticky z-10 pl-6 pr-2 border-b border-r truncate align-middle cursor-pointer hover:underline"
+                                          style={{
+                                            ...commonStyle,
+                                            borderBottom: `1px solid ${tokens.border}`,
+                                            color: hasOver ? tokens.critical : tokens.text,
+                                          }}
+                                          title="Click to open Task Details"
+                                          onClick={() => onOpenTaskDetails?.(child.taskId)}
+                                        >
+                                          {childLabel}
+                                        </td>
+                                      );
+                                    }
+
+                                    if (col.key === 'details') {
+                                      return (
+                                        <td
+                                          key="details"
+                                          className={`sticky z-10 px-2 text-[10.5px] border-r truncate ${metric === 'actual_work' ? 'italic' : ''}`}
+                                          style={{ ...commonStyle, borderBottom: bBorder, color: metric === 'work' ? tokens.muted : metricColor }}
+                                        >
+                                          {USAGE_DETAIL_LABELS[metric]}
+                                        </td>
+                                      );
+                                    }
+
+                                    if (col.key === 'work') {
+                                      return (
+                                        <td
+                                          key="work"
+                                          className="sticky z-10 px-2 text-right font-mono text-[11px] tabular-nums border-r truncate"
+                                          style={{ ...commonStyle, borderBottom: bBorder, color: metricColor }}
+                                        >
+                                          {formatHours(cTotal, false)}
+                                        </td>
+                                      );
+                                    }
+
+                                    if (!isFirst) return null;
+                                    return (
+                                      <td
+                                        key="info"
+                                        rowSpan={rowSpanCount}
+                                        className="sticky z-10 px-2 text-[11px] border-b border-r truncate align-middle"
+                                        style={{ ...commonStyle, borderBottom: `1px solid ${tokens.border}`, color: tokens.muted }}
+                                      >
+                                        {info}
+                                      </td>
+                                    );
+                                  })}
+
+                                  {grid.buckets.map((b, cIdx) => {
+                                    const mins = cBuckets[cIdx];
+                                    const isOver = metric === 'work' && child.overallocatedBuckets[cIdx];
+                                    const isoDates = child.bucketIsoDates[cIdx] ?? [];
+                                    const canEdit =
+                                      metric === 'remaining_work'
+                                        ? Boolean(child.bucketCanEditRemaining[cIdx]) && Boolean(onEditBucketWork)
+                                        : metric === 'work'
+                                          ? Boolean(child.bucketCanEditWork[cIdx]) && Boolean(onEditBucketWork)
+                                          : false;
+                                    const isCompletedLocked =
+                                      metric === 'work' &&
+                                      isoDates.length > 0 &&
+                                      !child.bucketCanEditWork[cIdx];
+
+                                    const isEditing =
+                                      editingCell &&
+                                      editingCell.assignmentId === child.assignmentId &&
+                                      editingCell.bucketIdx === cIdx &&
+                                      editingCell.field === metric;
+
+                                    const txt =
+                                      metric === 'work' && showUnits && resCaps[cIdx] > 0
+                                        ? formatUtilizationPct(mins, resCaps[cIdx])
+                                        : formatHours(mins, true);
+                                    const hdrTxt = formatBucketHeader(b, timescale, activeFormat).join(' ');
+                                    const tip = isCompletedLocked
+                                      ? `${hdrTxt}: Completed actual work is locked — edit Remaining Work to add future effort`
+                                      : canEdit
+                                        ? `${child.taskName} — ${child.resourceName} · ${USAGE_DETAIL_FULL_LABELS[metric]} · ${hdrTxt}: ${formatHours(mins, false)} (click to edit hours)`
+                                        : mins > 0
+                                          ? `${child.taskName} — ${child.resourceName} · ${USAGE_DETAIL_FULL_LABELS[metric]} · ${hdrTxt}: ${formatHours(mins, false)}`
+                                          : undefined;
+
+                                    return (
+                                      <td
+                                        key={b.key}
+                                        title={tip}
+                                        onClick={() => {
+                                          if (!canEdit || isEditing || showUnits) return;
+                                          setEditingCell({
+                                            assignmentId: child.assignmentId,
+                                            bucketIdx: cIdx,
+                                            field: metric === 'remaining_work' ? 'remaining_work' : 'work',
+                                            draft: mins > 0 ? String(Number((mins / 60).toFixed(2))) : '0',
+                                          });
+                                        }}
+                                        className={`px-1 text-right font-mono text-[11px] tabular-nums border-r ${
+                                          metric === 'actual_work' ? 'italic' : ''
+                                        } ${canEdit && !showUnits ? 'cursor-text hover:ring-1 hover:ring-inset hover:ring-[#0F6CBD]/50' : ''}`}
+                                        style={{
+                                          borderColor: tokens.border,
+                                          borderBottom: bBorder,
+                                          background: isOver
+                                            ? overBg
+                                            : b.isWeekend
+                                              ? tokens.weekendBg
+                                              : tokens.surface,
+                                          color: isOver ? tokens.critical : metric === 'work' ? tokens.text : metricColor,
+                                        }}
+                                      >
+                                        {isEditing ? (
+                                          <input
+                                            type="number"
+                                            min={0}
+                                            step={0.5}
+                                            autoFocus
+                                            value={editingCell.draft}
+                                            onChange={(e) =>
+                                              setEditingCell((prev) => (prev ? { ...prev, draft: e.target.value } : null))
+                                            }
+                                            onBlur={() => commitEdit(isoDates)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                commitEdit(isoDates);
+                                              } else if (e.key === 'Escape') {
+                                                e.preventDefault();
+                                                setEditingCell(null);
+                                              }
+                                            }}
+                                            className="w-full h-[21px] px-1 text-right font-mono text-[11px] rounded border outline-none"
+                                            style={{
+                                              background: tokens.surface,
+                                              borderColor: tokens.accent,
+                                              color: tokens.text,
+                                            }}
+                                          />
+                                        ) : (
+                                          txt
+                                        )}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
                               );
                             })}
-                          </tr>
+                          </Fragment>
                         );
                       })}
                   </Fragment>
                 );
               })}
 
-              {/* Grand Total Footer Row */}
-              <tr className="h-7" style={{ background: tokens.surfaceAlt }}>
-                <td
-                  className="sticky left-0 z-10 px-2 font-bold border-b border-r truncate"
-                  style={{
-                    width: leftColWidths[0],
-                    background: tokens.surfaceAlt,
-                    borderColor: tokens.border,
-                    boxShadow: lastVisibleLeftIdx === 0 ? leftDividerShadow : undefined,
-                  }}
-                >
-                  Total
-                </td>
-                {showWorkCol && (
-                  <td
-                    className="sticky z-10 px-2 text-right font-mono tabular-nums font-bold border-b border-r truncate"
-                    style={{
-                      left: leftOffset1,
-                      width: leftColWidths[1],
-                      background: tokens.surfaceAlt,
-                      borderColor: tokens.border,
-                      boxShadow: lastVisibleLeftIdx === 1 ? leftDividerShadow : undefined,
-                    }}
-                  >
-                    {totalLabel}
-                  </td>
-                )}
-                {showInfoCol && (
-                  <td
-                    className="sticky z-10 px-2 text-[11px] font-semibold border-b border-r truncate"
-                    style={{
-                      left: leftOffset2,
-                      width: leftColWidths[2],
-                      background: tokens.surfaceAlt,
-                      borderColor: tokens.border,
-                      color: tokens.muted,
-                      boxShadow: leftDividerShadow,
-                    }}
-                  >
-                    {grid.rows.length} rows
-                  </td>
-                )}
+              {/* Grand Total Footer Rows */}
+              {activeDetails.map((metric, mIdx) => {
+                const isFirst = mIdx === 0;
+                const isLast = mIdx === rowSpanCount - 1;
+                const gTotal =
+                  metric === 'actual_work'
+                    ? grid.grandActualMinutes
+                    : metric === 'remaining_work'
+                      ? grid.grandRemainingMinutes
+                      : grid.grandTotalMinutes;
+                const gBuckets =
+                  metric === 'actual_work'
+                    ? grid.bucketActualTotalsMinutes
+                    : metric === 'remaining_work'
+                      ? grid.bucketRemainingTotalsMinutes
+                      : grid.bucketTotalsMinutes;
+                const metricColor =
+                  metric === 'actual_work'
+                    ? actualColor
+                    : metric === 'remaining_work'
+                      ? remainingColor
+                      : tokens.text;
+                const bBorder = isLast
+                  ? `1px solid ${tokens.border}`
+                  : `1px dashed ${isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)'}`;
 
-                {grid.buckets.map((b, cIdx) => (
-                  <td
-                    key={`tot-${b.key}`}
-                    className="px-1 text-right font-mono text-[11px] tabular-nums font-bold border-b border-r"
-                    style={{
-                      borderColor: tokens.border,
-                      background: b.isWeekend ? tokens.weekendBg : tokens.surfaceAlt,
-                    }}
-                  >
-                    {formatHours(grid.bucketTotalsMinutes[cIdx], true)}
-                  </td>
-                ))}
-              </tr>
+                return (
+                  <tr key={`tot-${metric}`} className="h-[25px]" style={{ background: tokens.surfaceAlt }}>
+                    {colPositions.map((col) => {
+                      const commonStyle = {
+                        left: col.left,
+                        width: col.width,
+                        background: tokens.surfaceAlt,
+                        borderColor: tokens.border,
+                        boxShadow: col.key === lastVisibleKey ? leftDividerShadow : undefined,
+                      };
+                      if (col.key === 'id') {
+                        if (!isFirst) return null;
+                        return (
+                          <td
+                            key="id"
+                            rowSpan={rowSpanCount}
+                            className="sticky z-10 px-2 border-b border-r"
+                            style={{ ...commonStyle, borderBottom: `1px solid ${tokens.border}` }}
+                          />
+                        );
+                      }
+                      if (col.key === 'name') {
+                        if (!isFirst) return null;
+                        return (
+                          <td
+                            key="name"
+                            rowSpan={rowSpanCount}
+                            className="sticky z-10 px-2 font-bold border-b border-r truncate align-middle"
+                            style={{ ...commonStyle, borderBottom: `1px solid ${tokens.border}` }}
+                          >
+                            Total
+                          </td>
+                        );
+                      }
+                      if (col.key === 'details') {
+                        return (
+                          <td
+                            key="details"
+                            className={`sticky z-10 px-2 text-[10.5px] font-semibold border-r truncate ${metric === 'actual_work' ? 'italic' : ''}`}
+                            style={{ ...commonStyle, borderBottom: bBorder, color: metric === 'work' ? tokens.muted : metricColor }}
+                          >
+                            {USAGE_DETAIL_LABELS[metric]}
+                          </td>
+                        );
+                      }
+                      if (col.key === 'work') {
+                        return (
+                          <td
+                            key="work"
+                            className="sticky z-10 px-2 text-right font-mono text-[11px] tabular-nums font-bold border-r truncate"
+                            style={{ ...commonStyle, borderBottom: bBorder, color: metricColor }}
+                          >
+                            {formatHours(gTotal, false)}
+                          </td>
+                        );
+                      }
+                      if (!isFirst) return null;
+                      return (
+                        <td
+                          key="info"
+                          rowSpan={rowSpanCount}
+                          className="sticky z-10 px-2 text-[11px] font-semibold border-b border-r truncate align-middle"
+                          style={{ ...commonStyle, borderBottom: `1px solid ${tokens.border}`, color: tokens.muted }}
+                        >
+                          {grid.rows.length} rows
+                        </td>
+                      );
+                    })}
+
+                    {grid.buckets.map((b, cIdx) => (
+                      <td
+                        key={`tot-${metric}-${b.key}`}
+                        className={`px-1 text-right font-mono text-[11px] tabular-nums font-bold border-r ${metric === 'actual_work' ? 'italic' : ''}`}
+                        style={{
+                          borderColor: tokens.border,
+                          borderBottom: bBorder,
+                          background: b.isWeekend ? tokens.weekendBg : tokens.surfaceAlt,
+                          color: metricColor,
+                        }}
+                      >
+                        {formatHours(gBuckets[cIdx], true)}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

@@ -45,6 +45,7 @@ from ..io.config_store import (
     minutes_to_unit,
     unit_to_minutes,
 )
+from ..core.timephased import format_resource_id
 from .themes import get_palette
 
 
@@ -207,6 +208,31 @@ class TaskInspectorPane(QFrame):
         grid.addWidget(self._dur_spin, 1, 0)
         grid.addWidget(self._prio_spin, 1, 1)
         self._layout.addLayout(grid)
+
+        # % Complete & Scheduling Mode
+        self._pct_lbl = QLabel("% Complete")
+        self._pct_spin = QSpinBox()
+        self._pct_spin.setRange(0, 100)
+        self._pct_spin.setSingleStep(5)
+        self._pct_spin.setSuffix("%")
+        self._pct_spin.valueChanged.connect(self._on_percent_changed)
+
+        self._sched_mode_lbl = QLabel("Scheduling Mode")
+        self._sched_mode_combo = QComboBox()
+        self._sched_mode_combo.addItem("Schedule Driven (fixed duration)", False)
+        self._sched_mode_combo.addItem("Effort Driven (resources change duration)", True)
+        self._sched_mode_combo.currentIndexChanged.connect(self._on_effort_driven_changed)
+
+        pct_grid = QGridLayout()
+        pct_grid.setHorizontalSpacing(8)
+        pct_grid.setVerticalSpacing(4)
+        pct_grid.addWidget(self._pct_lbl, 0, 0)
+        pct_grid.addWidget(self._sched_mode_lbl, 0, 1)
+        pct_grid.addWidget(self._pct_spin, 1, 0)
+        pct_grid.addWidget(self._sched_mode_combo, 1, 1)
+        pct_grid.setColumnStretch(0, 1)
+        pct_grid.setColumnStretch(1, 2)
+        self._layout.addLayout(pct_grid)
 
         # Constraint dropdown
         self._constraint_lbl = QLabel("Constraint")
@@ -434,6 +460,8 @@ class TaskInspectorPane(QFrame):
             self._name_lbl,
             self._dur_lbl,
             self._prio_lbl,
+            self._pct_lbl,
+            self._sched_mode_lbl,
             self._constraint_lbl,
             self._constraint_date_lbl,
             self._notes_lbl,
@@ -469,6 +497,8 @@ class TaskInspectorPane(QFrame):
         self._name_edit.setStyleSheet(field_qss)
         self._dur_spin.setStyleSheet(field_qss + " font-family: monospace;")
         self._prio_spin.setStyleSheet(field_qss + " font-family: monospace;")
+        self._pct_spin.setStyleSheet(field_qss + " font-family: monospace;")
+        self._sched_mode_combo.setStyleSheet(field_qss)
         self._constraint_combo.setStyleSheet(field_qss)
         self._constraint_date_edit.setStyleSheet(date_qss)
         self._notes_edit.setStyleSheet(field_qss)
@@ -769,7 +799,7 @@ class TaskInspectorPane(QFrame):
             model = combo.model()
             selected_idx = 0
             for r in project.resources:
-                combo.addItem(f"{r.name} ({r.resource_type.value})", r.id)
+                combo.addItem(f"{format_resource_id(r.id)} · {r.name} ({r.resource_type.value})", r.id)
                 c_idx = combo.count() - 1
                 taken_elsewhere = r.id in assigned_resource_ids and (asn is None or asn.resource_id != r.id)
                 if taken_elsewhere and hasattr(model, "item"):
@@ -915,6 +945,10 @@ class TaskInspectorPane(QFrame):
                 self._dur_spin.setEnabled(False)
                 self._prio_spin.setValue(500)
                 self._prio_spin.setEnabled(False)
+                self._pct_spin.setValue(0)
+                self._pct_spin.setEnabled(False)
+                self._sched_mode_combo.setCurrentIndex(0)
+                self._sched_mode_combo.setEnabled(False)
                 self._constraint_combo.setEnabled(False)
                 self._constraint_date_edit.setDate(self._constraint_date_edit.minimumDate())
                 self._constraint_date_edit.setEnabled(False)
@@ -953,6 +987,15 @@ class TaskInspectorPane(QFrame):
             self._prio_spin.setEnabled(True)
             if not self._prio_spin.hasFocus():
                 self._prio_spin.setValue(int(task.priority))
+
+            self._pct_spin.setEnabled(not task.summary)
+            if not self._pct_spin.hasFocus():
+                self._pct_spin.setValue(int(task.percent_complete))
+
+            self._sched_mode_combo.setEnabled(not task.summary and not task.milestone)
+            sm_idx = self._sched_mode_combo.findData(bool(task.effort_driven))
+            if sm_idx >= 0:
+                self._sched_mode_combo.setCurrentIndex(sm_idx)
 
             self._constraint_combo.setEnabled(True)
             c_idx = self._constraint_combo.findData(task.constraint_type.value)
@@ -1019,6 +1062,17 @@ class TaskInspectorPane(QFrame):
         if self._loading or self._task_id is None:
             return
         self.field_edited.emit(self._task_id, "priority", int(value))
+
+    def _on_percent_changed(self, value: int) -> None:
+        if self._loading or self._task_id is None:
+            return
+        self.field_edited.emit(self._task_id, "percent_complete", int(value))
+
+    def _on_effort_driven_changed(self, index: int) -> None:
+        if self._loading or self._task_id is None or index < 0:
+            return
+        effort_driven = bool(self._sched_mode_combo.itemData(index))
+        self.field_edited.emit(self._task_id, "effort_driven", effort_driven)
 
     def _on_constraint_changed(self, index: int) -> None:
         if self._loading or self._task_id is None or index < 0:

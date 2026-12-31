@@ -14,6 +14,7 @@ import { OptionsModal } from './components/ganttcraft/OptionsModal';
 import { OtherViews } from './components/ganttcraft/OtherViews';
 import { SaveBaselineModal } from './components/ganttcraft/SaveBaselineModal';
 import { TableColumnsModal, type SelectableColumnDef } from './components/ganttcraft/TableColumnsModal';
+import { TaskDetailsModal } from './components/ganttcraft/TaskDetailsModal';
 import {
   BASELINED_LINUX_RELEASE,
   PRE_RELEASE_LINUX_BUILD,
@@ -31,7 +32,9 @@ import {
   scheduleProject,
 } from './ganttcraft/scheduler';
 import {
+  applyAssignmentBucketWorkEdit,
   DEFAULT_DATE_FORMATS,
+  DEFAULT_USAGE_DETAIL_ROWS,
   resolveDateFormat,
   type UsageTimeScale,
 } from './ganttcraft/timephased';
@@ -48,6 +51,7 @@ import {
   type ProjectData,
   type ResourceItem,
   type TaskItem,
+  type UsageDetailField,
   type ViewId,
 } from './ganttcraft/types';
 
@@ -194,8 +198,10 @@ const OTHER_TABLE_COLUMNS_META: Record<
     title: 'Resource Usage Columns',
     subtitle: 'Choose which columns appear on the left Table Area.',
     columns: [
+      { id: 'id', label: 'ID' },
       { id: 'name', label: 'Resource / Task', locked: true },
-      { id: 'work', label: 'Work' },
+      { id: 'details', label: 'Details' },
+      { id: 'work', label: 'Total' },
       { id: 'info', label: 'Info' },
     ],
   },
@@ -203,8 +209,10 @@ const OTHER_TABLE_COLUMNS_META: Record<
     title: 'Task Usage Columns',
     subtitle: 'Choose which columns appear on the left Table Area.',
     columns: [
+      { id: 'id', label: 'ID' },
       { id: 'name', label: 'Task / Resource', locked: true },
-      { id: 'work', label: 'Work' },
+      { id: 'details', label: 'Details' },
+      { id: 'work', label: 'Total' },
       { id: 'info', label: 'Info' },
     ],
   },
@@ -247,11 +255,20 @@ function loadSettings(): AppSettings {
     usageTimescale: 'day',
     usageDateFormats: { ...DEFAULT_DATE_FORMATS },
     usageLeftColWidths: [220, 72, 128],
+    usageLeftColWidths5: [74, 210, 82, 72, 128],
+    usageDetailRows: [...DEFAULT_USAGE_DETAIL_ROWS],
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const validDetailFields: UsageDetailField[] = ['work', 'actual_work', 'remaining_work'];
+    const parsedDetails = Array.isArray(parsed.usageDetailRows)
+      ? parsed.usageDetailRows.filter((f): f is UsageDetailField =>
+          validDetailFields.includes(f as UsageDetailField)
+        )
+      : [];
+    const dedupedDetails = validDetailFields.filter((f) => parsedDetails.includes(f));
     return {
       ...fallback,
       ...parsed,
@@ -290,6 +307,11 @@ function loadSettings(): AppSettings {
         Array.isArray(parsed.usageLeftColWidths) && parsed.usageLeftColWidths.length === 3
           ? (parsed.usageLeftColWidths.map((w) => Math.max(48, Math.min(560, Number(w) || 120))) as [number, number, number])
           : [220, 72, 128],
+      usageLeftColWidths5:
+        Array.isArray(parsed.usageLeftColWidths5) && parsed.usageLeftColWidths5.length === 5
+          ? (parsed.usageLeftColWidths5.map((w) => Math.max(48, Math.min(560, Number(w) || 96))) as [number, number, number, number, number])
+          : [74, 210, 82, 72, 128],
+      usageDetailRows: dedupedDetails.length > 0 ? dedupedDetails : [...DEFAULT_USAGE_DETAIL_ROWS],
     };
   } catch {
     return fallback;
@@ -318,6 +340,7 @@ export default function App() {
   );
   const [activeView, setActiveView] = useState<ViewId>('gantt');
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(6);
+  const [taskDetailsModalId, setTaskDetailsModalId] = useState<number | null>(null);
   const [backstageSection, setBackstageSection] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [fileSettingsTab, setFileSettingsTab] = useState<'bars' | 'columns' | 'task_table' | 'working_time' | 'gantt' | null>(null);
@@ -619,6 +642,26 @@ export default function App() {
     notify(`Deleted ${target.name}`);
   };
 
+  const computeEffortDrivenDuration = (
+    p: ProjectData,
+    taskId: number,
+    prevAssignments: ProjectData['assignments'],
+    nextAssignments: ProjectData['assignments']
+  ): number | null => {
+    const task = p.tasks.find((t) => t.id === taskId);
+    if (!task || task.summary || task.milestone || !task.effortDriven) return null;
+    const isWork = (resId: number) => p.resources.find((r) => r.id === resId)?.type === 'work';
+    const prevUnits = prevAssignments
+      .filter((a) => a.taskId === taskId && isWork(a.resourceId))
+      .reduce((acc, a) => acc + Math.max(0, a.units), 0);
+    const nextUnits = nextAssignments
+      .filter((a) => a.taskId === taskId && isWork(a.resourceId))
+      .reduce((acc, a) => acc + Math.max(0, a.units), 0);
+    if (prevUnits <= 0 || nextUnits <= 0) return null;
+    const prevWork = task.durationDays * prevUnits;
+    return Math.max(0.25, Math.round((prevWork / nextUnits) * 100) / 100);
+  };
+
   const handleAssignResource = (taskId: number, resourceId: number, units: number) => {
     const existing = project.assignments.find(
       (a) => a.taskId === taskId && a.resourceId === resourceId
@@ -634,16 +677,33 @@ export default function App() {
     }
     const id = project.nextAssignmentId;
     const clampedUnits = Math.max(0.05, Math.min(10, units));
+    const prevTask = project.tasks.find((t) => t.id === taskId);
+    const prevDuration = prevTask?.durationDays;
     execCommand({
       label: 'Assign resource',
-      apply: (p) => ({
-        ...p,
-        assignments: [...p.assignments, { id, taskId, resourceId, units: clampedUnits, contour: 'flat' }],
-        nextAssignmentId: p.nextAssignmentId + 1,
-      }),
+      apply: (p) => {
+        const nextAssignments = [
+          ...p.assignments,
+          { id, taskId, resourceId, units: clampedUnits, contour: 'flat' as const },
+        ];
+        const nextDur = computeEffortDrivenDuration(p, taskId, p.assignments, nextAssignments);
+        return {
+          ...p,
+          assignments: nextAssignments,
+          tasks:
+            nextDur !== null
+              ? p.tasks.map((t) => (t.id === taskId ? { ...t, durationDays: nextDur } : t))
+              : p.tasks,
+          nextAssignmentId: p.nextAssignmentId + 1,
+        };
+      },
       revert: (p) => ({
         ...p,
         assignments: p.assignments.filter((a) => a.id !== id),
+        tasks:
+          prevDuration !== undefined
+            ? p.tasks.map((t) => (t.id === taskId ? { ...t, durationDays: prevDuration } : t))
+            : p.tasks,
       }),
     });
     notify('Resource assigned');
@@ -672,19 +732,33 @@ export default function App() {
     if (nextPatch.resourceId === prev.resourceId && Math.abs(nextPatch.units - prev.units) < 0.0001) {
       return;
     }
+    const prevTask = project.tasks.find((t) => t.id === prev.taskId);
+    const prevDuration = prevTask?.durationDays;
     execCommand({
       label: 'Edit resource assignment',
-      apply: (p) => ({
-        ...p,
-        assignments: p.assignments.map((a) =>
+      apply: (p) => {
+        const nextAssignments = p.assignments.map((a) =>
           a.id === assignmentId ? { ...a, ...nextPatch } : a
-        ),
-      }),
+        );
+        const nextDur = computeEffortDrivenDuration(p, prev.taskId, p.assignments, nextAssignments);
+        return {
+          ...p,
+          assignments: nextAssignments,
+          tasks:
+            nextDur !== null
+              ? p.tasks.map((t) => (t.id === prev.taskId ? { ...t, durationDays: nextDur } : t))
+              : p.tasks,
+        };
+      },
       revert: (p) => ({
         ...p,
         assignments: p.assignments.map((a) =>
           a.id === assignmentId ? { ...a, resourceId: prev.resourceId, units: prev.units } : a
         ),
+        tasks:
+          prevDuration !== undefined
+            ? p.tasks.map((t) => (t.id === prev.taskId ? { ...t, durationDays: prevDuration } : t))
+            : p.tasks,
       }),
     });
   };
@@ -693,19 +767,82 @@ export default function App() {
     const idx = project.assignments.findIndex((a) => a.id === assignmentId);
     if (idx < 0) return;
     const removed = project.assignments[idx];
+    const prevTask = project.tasks.find((t) => t.id === removed.taskId);
+    const prevDuration = prevTask?.durationDays;
     execCommand({
       label: 'Remove resource assignment',
-      apply: (p) => ({
-        ...p,
-        assignments: p.assignments.filter((a) => a.id !== assignmentId),
-      }),
+      apply: (p) => {
+        const nextAssignments = p.assignments.filter((a) => a.id !== assignmentId);
+        const nextDur = computeEffortDrivenDuration(p, removed.taskId, p.assignments, nextAssignments);
+        return {
+          ...p,
+          assignments: nextAssignments,
+          tasks:
+            nextDur !== null
+              ? p.tasks.map((t) => (t.id === removed.taskId ? { ...t, durationDays: nextDur } : t))
+              : p.tasks,
+        };
+      },
       revert: (p) => {
         const next = [...p.assignments];
         next.splice(Math.max(0, Math.min(idx, next.length)), 0, removed);
-        return { ...p, assignments: next };
+        return {
+          ...p,
+          assignments: next,
+          tasks:
+            prevDuration !== undefined
+              ? p.tasks.map((t) => (t.id === removed.taskId ? { ...t, durationDays: prevDuration } : t))
+              : p.tasks,
+        };
       },
     });
     notify('Resource removed');
+  };
+
+  const handleEditUsageBucketWork = (
+    assignmentId: number,
+    targetIsoDates: string[],
+    field: 'work' | 'remaining_work',
+    newHours: number
+  ) => {
+    const prevAsn = project.assignments.find((a) => a.id === assignmentId);
+    if (!prevAsn) return;
+    const prevTask = project.tasks.find((t) => t.id === prevAsn.taskId);
+    if (!prevTask) return;
+    const hpd = settings.fileSettings.workingTime.hoursPerDay;
+    const wwd = settings.fileSettings.workingTime.workingWeekdays;
+    const updatedPreview = applyAssignmentBucketWorkEdit(
+      scheduled.project,
+      assignmentId,
+      targetIsoDates,
+      field,
+      newHours,
+      hpd,
+      wwd
+    );
+    if (!updatedPreview) return;
+    const nextAsn = updatedPreview.assignments.find((a) => a.id === assignmentId);
+    if (!nextAsn) return;
+    const nextPercent = updatedPreview.taskPercentComplete;
+    const fieldLabel = field === 'work' ? 'Work' : 'Remaining Work';
+    execCommand({
+      label: `Edit ${fieldLabel} on ${prevTask.name}`,
+      apply: (p) => ({
+        ...p,
+        assignments: p.assignments.map((a) => (a.id === assignmentId ? nextAsn : a)),
+        tasks: p.tasks.map((t) =>
+          t.id === prevTask.id ? { ...t, percentComplete: nextPercent } : t
+        ),
+      }),
+      revert: (p) => ({
+        ...p,
+        assignments: p.assignments.map((a) => (a.id === assignmentId ? prevAsn : a)),
+        tasks: p.tasks.map((t) =>
+          t.id === prevTask.id ? { ...t, percentComplete: prevTask.percentComplete } : t
+        ),
+      }),
+    });
+    notify(`Updated ${fieldLabel} to ${Math.round(newHours * 100) / 100}h`);
   };
 
   const handleSaveLocal = (customTitle?: string) => {
@@ -1201,7 +1338,8 @@ export default function App() {
           workingWeekdays={settings.fileSettings.workingTime.workingWeekdays}
           usageTimescale={settings.usageTimescale ?? 'day'}
           usageDateFormats={settings.usageDateFormats ?? DEFAULT_DATE_FORMATS}
-          usageLeftColWidths={settings.usageLeftColWidths ?? [220, 72, 128]}
+          usageLeftColWidths={settings.usageLeftColWidths5 ?? [74, 210, 82, 72, 128]}
+          usageDetailRows={settings.usageDetailRows ?? DEFAULT_USAGE_DETAIL_ROWS}
           tableHiddenColumns={settings.tableHiddenColumns}
           usageExpandSignal={usageExpandSignal}
           onUsageTimescaleChange={(scale) =>
@@ -1217,11 +1355,19 @@ export default function App() {
             }))
           }
           onUsageLeftColWidthsChange={(widths) =>
-            setSettings((s) => ({ ...s, usageLeftColWidths: widths }))
+            setSettings((s) => ({ ...s, usageLeftColWidths5: widths }))
           }
+          onUsageDetailRowsChange={(rows) =>
+            setSettings((s) => ({ ...s, usageDetailRows: rows }))
+          }
+          onEditUsageBucketWork={handleEditUsageBucketWork}
           onEditResource={handleEditResource}
           onAddResource={() => handleCommand('add_resource')}
           onDeleteResource={handleDeleteResource}
+          onOpenTaskDetails={(id) => {
+            setSelectedTaskId(id);
+            setTaskDetailsModalId(id);
+          }}
           onSelectTaskForGantt={(id) => {
             setSelectedTaskId(id);
             setActiveView('gantt');
@@ -1496,6 +1642,28 @@ export default function App() {
           onUndoSteps={undoSteps}
         />
       )}
+
+      {taskDetailsModalId !== null &&
+        (() => {
+          const modalTask = scheduled.project.tasks.find((t) => t.id === taskDetailsModalId);
+          if (!modalTask) return null;
+          return (
+            <TaskDetailsModal
+              task={modalTask}
+              project={scheduled.project}
+              fileSettings={settings.fileSettings}
+              tokens={tokens}
+              onEditTask={handleEditTask}
+              onAddLink={handleAddLink}
+              onUpdateLink={handleUpdateLink}
+              onRemoveLink={handleRemoveLink}
+              onAssignResource={handleAssignResource}
+              onUpdateAssignment={handleUpdateAssignment}
+              onRemoveAssignment={handleRemoveAssignment}
+              onClose={() => setTaskDetailsModalId(null)}
+            />
+          );
+        })()}
     </div>
   );
 }
