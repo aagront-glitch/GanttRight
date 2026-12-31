@@ -6,6 +6,7 @@ import csv
 import io
 from typing import Callable, List, Optional, Tuple
 
+from ..core.custom_fields import evaluate_and_format_custom_field
 from ..core.models import Project, Task
 from .config_store import FileSettingsConfig, format_duration_minutes
 
@@ -88,6 +89,22 @@ def export_tasks_csv(
         ),
         ("Notes", lambda t: t.notes.strip(), False),
     ]
+
+    for cf in getattr(project, "custom_fields", []):
+        columns.append(
+            (
+                cf.name,
+                lambda t, _cf=cf: evaluate_and_format_custom_field(
+                    _cf,
+                    t,
+                    project,
+                    duration_unit=dur_unit,
+                    hours_per_day=hpd,
+                    days_per_week=dpw,
+                ),
+                False,
+            )
+        )
 
     # Determine which exposable columns have at least one non-empty value
     active_columns: List[Tuple[str, Callable[[Task], str], bool]] = []

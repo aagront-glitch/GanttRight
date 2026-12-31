@@ -374,11 +374,17 @@ class FileSettingsDialog(QDialog):
     def _populate_column_list(self, visible_cols: List[str]) -> None:
         self.col_list.clear()
         label_map = {cid: label for cid, label, _ in ALL_COLUMNS}
+        custom_cols = list(getattr(self.project, "custom_fields", []))
+        custom_ids: List[str] = []
+        for cf in custom_cols:
+            label_map[cf.column_id] = f"{cf.name} ({cf.field_type.label})"
+            custom_ids.append(cf.column_id)
         normalized = normalize_visible_columns(visible_cols)
+        all_non_pinned = [cid for cid, _, _ in ALL_COLUMNS if cid not in PINNED_COLUMN_IDS] + custom_ids
         ordered = (
             list(PINNED_COLUMN_IDS)
-            + [c for c in normalized if c not in PINNED_COLUMN_IDS]
-            + [cid for cid, _, _ in ALL_COLUMNS if cid not in PINNED_COLUMN_IDS and cid not in normalized]
+            + [c for c in normalized if c not in PINNED_COLUMN_IDS and c in label_map]
+            + [cid for cid in all_non_pinned if cid not in normalized]
         )
         for cid in ordered:
             base_label = label_map[cid]

@@ -1,32 +1,36 @@
-# GanttRight 1.1.0 — Linux Release Notes (Baselined)
+# GanttRight™ 1.3.0 — Linux Release Notes (Baselined Production Release)
 
-## Highlights (New in 1.1.0)
-- **Direct `.mpp` Import (`ganttcraft/io/mpp.py` & `ganttcraft/io/mpp14.py`):**
-  - Added `*.mpp` to **File → Open** (`Ctrl+O`) and recent files.
-  - **Built-in MPP14+ Reader (Zero Java / Zero Node):** Pure-Python stdlib CFBF + MPP14+ parser decodes Microsoft Project 2010–365 `.mpp` files natively on Linux (project metadata, WBS hierarchy, tasks, durations, milestones, % complete, priorities, constraints, deadlines, RTF-stripped notes, dependencies with lag/lead, resources, and assignments) with zero external runtime dependencies.
-  - **Optional Tier 1 (Legacy Project 98–2007):** Automatically uses `mpxj` + `jpype1` + local Java JRE (`pip install mpxj`) when installed for full Project 98–365 conversion through GanttRight's strict MSPDI 2007 XML importer.
-- **Multi-Level Undo Grouping (`ganttcraft/core/commands.py`):**
-  - Added `CompoundCommand`, nested `begin_group()` / `end_group()` / `cancel_group()` / `group()` context manager, `undo_steps()`, and live history inspection.
-  - Complex multi-iteration **Resource Leveling** runs and **Clear Leveling Delays** are now grouped atomically so a single `Ctrl+Z` reverses the entire run cleanly.
-- **Task Information Tabs & Spelled-Out Constraints (`ganttcraft/ui/task_inspector.py`):**
-  - Reorganized into **General**, **Predecessors**, and **Resources** tabs with undoable commands (`EditDependencyCommand`, `EditAssignmentCommand`, `RemoveAssignmentCommand`).
-  - Task Constraints spell out the full name with abbreviation in parentheses (e.g. `As Soon As Possible (ASAP)`), and **Constraint Date** is greyed out and uneditable unless a constraint other than `ASAP`/`ALAP` is chosen.
-  - **Predecessors** tab is a 5-row initial table (+ Add Row up to 30) with **ID** dropdown, read-only **Task Name**, **Type** dropdown (full label in menu, abbreviation only in cell), and **Lag** in days (default `0d`, negative/zero/positive).
-  - **Resources** tab starts with 3 rows (+ Add Row up to 30) with resource dropdown, allocation `%`, and remove button.
-- **Interactive Help Center (`ganttcraft/ui/help_dialog.py`):**
-  - Press **`F1`** or open the **Help** tab (**Help Center**, **Shortcuts**, **Undo History**, **About**).
-  - Includes live topic filtering, interactive Quick-Start action buttons, keyboard shortcut reference, live `.mpp` backend detection status, jump-back Undo History list, and the 1.0 / 1.1 / 1.2.x roadmap.
+## Highlights (New in 1.3.0)
+- **Task Custom Fields — Up to 30 per Project (`ganttcraft/core/custom_fields.py`, `ganttcraft/ui/custom_fields_dialog.py`):**
+  - Available under **Project → Properties → Custom Fields** for tasks only (not resources).
+  - **Custom Field Name:** Format-restricted validation rejects reserved project field names and duplicates within the file.
+  - **Summary Rows Pull-Down (Default: `None (Blank)`):** Placed directly after the name field with plain-language options: `None (Blank)`, `Compute Using Formula`, `Sum (Total of Subtasks)`, `Average (Mean of Subtasks)`, `Minimum (Lowest / Earliest Subtask)`, `Maximum (Highest / Latest Subtask)`, `Count (Number of Subtasks)`, `Any Yes (Yes if Any Subtask is Yes)`, and `All Yes (Yes if Every Subtask is Yes)`.
+  - **Field Types:** `Date`, `Duration`, `Text`, `Flag`, and `Number`.
+  - **Formula Engine:** Safe zero-`eval` parser/evaluator with optional leading `=`, standard arithmetic/comparison/logical/text operators, MS Project custom field functions (Conditional, Project & Date/Time, Conversion, Math, Text), field/function insert menus, live preview, and cycle detection.
+  - **Persistence & Columns:** Toggleable/reorderable Task Sheet columns with summary row rollups, saved in MSPDI XML (`<GanttRightCustomFields>` including `summary`), and exported to CSV.
+- **Headless Linux CLI (`ganttright`, `ganttcraft/cli.py`):**
+  - Zero display server or PyQt6 import required for supported commands: `info`, `check` (`--strict`, `--json`, exit codes `0`/`1`/`2`), `critical`, `tasks`, `resources`, `usage`, `level`, `export`, `convert`, `backends`, and shorthand flags (`--check`, `--info`, `--export-*`, `--version`).
+  - Running with no arguments or a bare project path launches the desktop GUI.
+- **Verification:** `57/57` unit & regression tests passing (including `tests/test_cli.py` and `tests/test_custom_fields.py`).
 
-## Quick Test on Linux
+## Carried Forward from 1.2.3 & 1.1.0
+- Time-phased **Resource Usage** & **Task Usage** grids (Day / Week / Month, Hours / Units %, overallocation filter, CSV export).
+- Interactive **Gantt bar edge-resizing** with live calendar-snapped preview and single-step undo.
+- **Auto-save & crash recovery** (atomic 60-second snapshots with Restore / Discard prompt).
+- **Adjustable column order & persistent widths** across views, compact enlarged **Fluent Ribbon**.
+- Native zero-Java **MPP14+ binary `.mpp` import** (plus optional `mpxj` for Project 98–2007), multi-level **CompoundCommand** leveling undo, tabbed **Task Information**, and searchable **Help Center (`F1`)**.
+
+## Quick Start on Linux
 ```bash
-# Ubuntu / Debian system libraries (one-time)
+# Ubuntu / Debian system libraries (GUI only; CLI runs with plain Python 3.10+)
 sudo apt install -y python3-venv python3-pip libxcb-cursor0 libgl1 libxkbcommon-x11-0
 
 # Optional for full Project 98–365 binary .mpp import:
 sudo apt install -y default-jre-headless
 
-cd linux_app/GanttRight-1.1
-chmod +x run.sh packaging/build_appimage.sh
+cd linux_app/GanttRight-1.3
+chmod +x run.sh ganttright packaging/build_appimage.sh
+./ganttright info samples/sample_schedule.xml
 ./run.sh
 ```
 
@@ -34,4 +38,4 @@ chmod +x run.sh packaging/build_appimage.sh
 ```bash
 ./packaging/build_appimage.sh
 ```
-Produces `GanttRight-1.1.0-<arch>.AppImage` alongside a `.sha256` checksum.
+Produces `GanttRight-1.3.0-<arch>.AppImage` alongside a `.sha256` checksum.

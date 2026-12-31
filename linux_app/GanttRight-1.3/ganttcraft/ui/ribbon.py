@@ -61,6 +61,7 @@ COMMAND_LABELS: Dict[str, str] = {
     "set_baseline": "Save Baseline",
     "project_info": "Project Info",
     "edit_calendars": "Change Time",
+    "custom_fields": "Custom Fields",
     "file_settings": "File Settings",
     "recalculate": "Schedule",
     "toggle_critical": "Critical Path",

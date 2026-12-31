@@ -240,9 +240,16 @@ class Project:
     custom_holidays: List[date] = field(default_factory=list)
     baselines: Dict[int, BaselineRecord] = field(default_factory=dict)
     active_baseline_slot: int = 0
+    custom_fields: List["CustomFieldDef"] = field(default_factory=list)  # type: ignore[name-defined]
     next_task_id: int = 1
     next_resource_id: int = 1
     next_assignment_id: int = 1
+
+    def get_custom_field(self, field_id: str) -> Optional["CustomFieldDef"]:  # type: ignore[name-defined]
+        for cf in self.custom_fields:
+            if cf.field_id == field_id:
+                return cf
+        return None
 
     def save_baseline(
         self,

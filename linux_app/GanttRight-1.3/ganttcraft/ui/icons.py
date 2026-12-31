@@ -128,6 +128,14 @@ def make_icon(kind: str, color: str = "#1C2420", size: int = 24) -> QIcon:
         p.drawLine(QPointF(s * 0.38, s * 0.18), QPointF(s * 0.38, s * 0.82))
         p.drawLine(QPointF(s * 0.62, s * 0.18), QPointF(s * 0.62, s * 0.82))
 
+    elif kind == "custom_fields":
+        # Formula / fx badge inside a rounded field box
+        p.drawRoundedRect(QRectF(s * 0.14, s * 0.18, s * 0.72, s * 0.64), 2.5, 2.5)
+        f = QFont("serif", max(7, int(s * 0.42)), QFont.Weight.Bold)
+        f.setItalic(True)
+        p.setFont(f)
+        p.drawText(QRectF(s * 0.14, s * 0.16, s * 0.72, s * 0.64), Qt.AlignmentFlag.AlignCenter, "fx")
+
     elif kind in ("view_report",):
         # Bar report document
         p.drawRoundedRect(QRectF(s * 0.18, s * 0.14, s * 0.64, s * 0.72), 2, 2)

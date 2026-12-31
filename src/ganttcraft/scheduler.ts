@@ -1,3 +1,10 @@
+import {
+  evaluateAndFormatCustomField,
+  MAX_CUSTOM_FIELDS,
+  type CustomFieldDef,
+  type CustomFieldType,
+  type SummaryRowAction,
+} from './customFields';
 import { formatConstraintLabel, type ProjectData, type TaskItem } from './types';
 
 export interface OverallocationSlot {
@@ -725,7 +732,19 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
     lines.push(`      <WorkContour>${CONTOUR_TO_INT[a.contour] ?? 0}</WorkContour>`);
     lines.push('    </Assignment>');
   });
-  lines.push('  </Assignments>', '</Project>');
+  lines.push('  </Assignments>');
+  if (scheduled.customFields && scheduled.customFields.length > 0) {
+    lines.push('  <GanttRightCustomFields>');
+    scheduled.customFields.slice(0, MAX_CUSTOM_FIELDS).forEach((cf) => {
+      lines.push(
+        `    <CustomField id="${esc(cf.fieldId)}" name="${esc(cf.name)}" type="${esc(cf.fieldType)}" summary="${esc(cf.summaryAction ?? 'none')}">`
+      );
+      lines.push(`      <Formula>${esc(cf.formula)}</Formula>`);
+      lines.push('    </CustomField>');
+    });
+    lines.push('  </GanttRightCustomFields>');
+  }
+  lines.push('</Project>');
   return lines.join('\n');
 }
 
@@ -808,6 +827,14 @@ export function exportProjectToCsv(project: ProjectData, opts: ExportOptions = {
     },
     { header: 'Notes', get: (t) => t.notes.trim() },
   ];
+
+  for (const cf of project.customFields ?? []) {
+    columns.push({
+      header: cf.name,
+      get: (t) =>
+        evaluateAndFormatCustomField(cf, t, project, unit, hpd, dpw, workingWeekdays),
+    });
+  }
 
   // Keep every exposable column that has at least one populated value
   const activeCols = columns.filter((col) => project.tasks.some((t) => col.get(t).trim() !== ''));
@@ -946,6 +973,31 @@ export function importMspXmlToProject(xmlText: string): ProjectData | null {
         .filter((a) => a.taskId > 0 && a.resourceId > 0)
     : [];
 
+  const cfsEl = getDirectChild(root, 'GanttRightCustomFields');
+  const customFields: CustomFieldDef[] = [];
+  if (cfsEl) {
+    for (const el of getDirectChildren(cfsEl, 'CustomField')) {
+      if (customFields.length >= MAX_CUSTOM_FIELDS) break;
+      const fid = (el.getAttribute('id') ?? '').trim();
+      const fname = (el.getAttribute('name') ?? '').trim();
+      const ftypeRaw = (el.getAttribute('type') ?? 'text').trim().toLowerCase();
+      if (!fid || !fname) continue;
+      const validTypes: CustomFieldType[] = ['date', 'duration', 'text', 'flag', 'number'];
+      const fieldType: CustomFieldType = validTypes.includes(ftypeRaw as CustomFieldType)
+        ? (ftypeRaw as CustomFieldType)
+        : 'text';
+      const sactRaw = (el.getAttribute('summary') ?? 'none').trim().toLowerCase();
+      const validActions: SummaryRowAction[] = [
+        'none', 'formula', 'sum', 'average', 'min', 'max', 'count', 'any_yes', 'all_yes',
+      ];
+      const summaryAction: SummaryRowAction = validActions.includes(sactRaw as SummaryRowAction)
+        ? (sactRaw as SummaryRowAction)
+        : 'none';
+      const formula = getDirectChild(el, 'Formula')?.textContent ?? '';
+      customFields.push({ fieldId: fid, name: fname, fieldType, formula, summaryAction });
+    }
+  }
+
   return scheduleProject(
     {
       title,
@@ -957,6 +1009,7 @@ export function importMspXmlToProject(xmlText: string): ProjectData | null {
       tasks,
       resources,
       assignments,
+      ...(customFields.length ? { customFields } : {}),
       nextTaskId: Math.max(0, ...tasks.map((t) => t.id)) + 1,
       nextResourceId: Math.max(0, ...resources.map((r) => r.id)) + 1,
       nextAssignmentId: Math.max(0, ...assignments.map((a) => a.id)) + 1,

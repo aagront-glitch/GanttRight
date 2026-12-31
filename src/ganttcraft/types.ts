@@ -37,6 +37,7 @@ export type AppTheme = 'light' | 'dark' | 'colorful';
 export type DurationUnit = 'minutes' | 'hours' | 'days' | 'weeks';
 export type GanttBarLabelMode = 'resources' | 'name' | 'duration' | 'percent' | 'none';
 export type GanttTimescaleMode = 'week_day' | 'month_week' | 'week_index';
+export type CustomColumnId = `cf:${string}`;
 export type TaskColumnId =
   | 'id'
   | 'wbs'
@@ -49,7 +50,12 @@ export type TaskColumnId =
   | 'slack'
   | 'priority'
   | 'resources'
-  | 'constraint';
+  | 'constraint'
+  | CustomColumnId;
+
+export function isCustomColumnId(id: string): id is CustomColumnId {
+  return id.startsWith('cf:') && id.length > 3;
+}
 
 export interface BarColorSettings {
   taskBar: string;
@@ -145,13 +151,13 @@ export const ALL_COLUMNS: ColumnDefinition[] = [
 export const PINNED_COLUMN_IDS: TaskColumnId[] = ['id', 'wbs', 'name'];
 export const ALWAYS_VISIBLE_COLUMN_IDS: TaskColumnId[] = ['id', 'name'];
 
-/** Keeps ID, optional WBS, and Task Name fixed at the front while preserving custom order for all other columns. */
+/** Keeps ID, optional WBS, and Task Name fixed at the front while preserving custom order for all other columns (including cf:*). */
 export function normalizeVisibleColumns(cols: TaskColumnId[]): TaskColumnId[] {
-  const valid = new Set(ALL_COLUMNS.map((c) => c.id));
+  const valid = new Set<string>(ALL_COLUMNS.map((c) => c.id));
   const seen = new Set<TaskColumnId>();
   const unique: TaskColumnId[] = [];
   for (const id of cols) {
-    if (valid.has(id) && !seen.has(id)) {
+    if ((valid.has(id) || isCustomColumnId(id)) && !seen.has(id)) {
       seen.add(id);
       unique.push(id);
     }
@@ -365,6 +371,7 @@ export interface ProjectData {
   assignments: AssignmentItem[];
   baselines?: Record<number, BaselineRecord>;
   activeBaselineSlot?: number; // 0..9 displayed on Gantt chart
+  customFields?: import('./customFields').CustomFieldDef[];
   nextTaskId: number;
   nextResourceId: number;
   nextAssignmentId: number;
@@ -541,6 +548,7 @@ export const COMMAND_LABELS: Record<string, string> = {
   assign_resource: 'Assign',
   set_baseline: 'Save Baseline',
   project_info: 'Project Info',
+  custom_fields: 'Custom Fields',
   file_settings: 'File Settings',
   edit_calendars: 'Change Time',
   recalculate: 'Schedule',
@@ -689,6 +697,7 @@ export function createDefaultRibbon(): RibbonConfig {
             dialogLauncher: 'file_settings',
             items: [
               { commandId: 'project_info', size: 'large' },
+              { commandId: 'custom_fields', size: 'large' },
               { commandId: 'file_settings', size: 'large' },
               { commandId: 'edit_calendars', size: 'large' },
             ],

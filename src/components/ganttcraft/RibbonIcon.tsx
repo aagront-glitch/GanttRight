@@ -15,6 +15,7 @@ import {
   FilePlus2,
   FileSpreadsheet,
   FolderTree,
+  FunctionSquare,
   GitBranch,
   HelpCircle,
   Highlighter,
@@ -113,6 +114,8 @@ export function RibbonIcon({ id, className }: { id: string; className?: string }
     case 'clear_leveling':
     case 'file_settings':
       return <SlidersHorizontal className={cls} aria-hidden="true" />;
+    case 'custom_fields':
+      return <FunctionSquare className={cls} aria-hidden="true" />;
     case 'set_baseline':
       return <Layers className={cls} aria-hidden="true" />;
     case 'recalculate':

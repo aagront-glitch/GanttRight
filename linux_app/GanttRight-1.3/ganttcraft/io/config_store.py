@@ -28,14 +28,18 @@ PINNED_COLUMN_IDS: tuple[str, ...] = ("id", "wbs", "name")
 ALWAYS_VISIBLE_COLUMN_IDS: tuple[str, ...] = ("id", "name")
 
 
+def is_custom_column_id(col_id: str) -> bool:
+    return isinstance(col_id, str) and col_id.startswith("cf:") and len(col_id) > 3
+
+
 def normalize_visible_columns(cols: List[str]) -> List[str]:
-    """Keep ID, optional WBS, and Task Name fixed at the front; preserve custom order for all other columns."""
+    """Keep ID, optional WBS, and Task Name fixed at the front; preserve custom order for all other columns (including cf:*)."""
     valid = set(COLUMN_LABELS)
     seen: set[str] = set()
     unique: List[str] = []
     for cid in cols:
         c = str(cid)
-        if c in valid and c not in seen:
+        if (c in valid or is_custom_column_id(c)) and c not in seen:
             seen.add(c)
             unique.append(c)
     has_wbs = "wbs" in unique
@@ -342,6 +346,7 @@ def default_ribbon_config() -> RibbonConfig:
                         [
                             RibbonItemConfig("project_info", "large"),
                             RibbonItemConfig("edit_calendars", "large"),
+                            RibbonItemConfig("custom_fields", "large"),
                             RibbonItemConfig("file_settings", "large"),
                         ],
                         dialog_launcher="file_settings",
@@ -528,6 +533,14 @@ def _ribbon_from_dict(data: dict) -> RibbonConfig:
             for g in tab.groups:
                 if g.group_id == "view_data" and not any(it.command_id == "table_columns" for it in g.items):
                     g.items.append(RibbonItemConfig("table_columns", "large"))
+        if tab.tab_id == "project":
+            for g in tab.groups:
+                if g.group_id == "proj_properties" and not any(it.command_id == "custom_fields" for it in g.items):
+                    insert_idx = next(
+                        (i for i, it in enumerate(g.items) if it.command_id == "file_settings"),
+                        len(g.items),
+                    )
+                    g.items.insert(insert_idx, RibbonItemConfig("custom_fields", "large"))
     return RibbonConfig(
         collapsed=bool(data.get("collapsed", False)),
         qat_commands=list(data.get("qat_commands", ["save", "undo", "redo"])),
@@ -539,7 +552,11 @@ def _file_settings_from_dict(data: dict) -> FileSettingsConfig:
     defaults = FileSettingsConfig()
     raw_cols = data.get("visible_columns")
     valid_ids = {cid for cid, _, _ in ALL_COLUMNS}
-    cols = [str(c) for c in raw_cols if str(c) in valid_ids] if isinstance(raw_cols, list) else []
+    cols = (
+        [str(c) for c in raw_cols if str(c) in valid_ids or is_custom_column_id(str(c))]
+        if isinstance(raw_cols, list)
+        else []
+    )
     raw_colors = data.get("bar_colors")
     colors = (
         {str(k): str(v) for k, v in raw_colors.items() if isinstance(v, str) and v.strip()}

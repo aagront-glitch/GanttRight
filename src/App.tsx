@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarRange, FileSpreadsheet, FolderTree, GitBranch, Users } from 'lucide-react';
 import { BackstageView } from './components/ganttcraft/BackstageView';
+import { CustomFieldsModal } from './components/ganttcraft/CustomFieldsModal';
 import { FileSettingsModal } from './components/ganttcraft/FileSettingsModal';
 import { FluentRibbon } from './components/ganttcraft/FluentRibbon';
 import { GanttSplitView } from './components/ganttcraft/GanttSplitView';
@@ -125,6 +126,27 @@ function ensureFileSettingsInRibbon(ribbon: AppSettings['ribbon']): AppSettings[
               }
             : grp
         ),
+      };
+    }),
+  };
+}
+
+function ensureCustomFieldsInRibbon(ribbon: AppSettings['ribbon']): AppSettings['ribbon'] {
+  return {
+    ...ribbon,
+    tabs: ribbon.tabs.map((tab) => {
+      if (tab.tabId !== 'project') return tab;
+      const alreadyHas = tab.groups.some((g) => g.items.some((it) => it.commandId === 'custom_fields'));
+      if (alreadyHas) return tab;
+      return {
+        ...tab,
+        groups: tab.groups.map((grp) => {
+          if (grp.groupId !== 'proj_props') return grp;
+          const idx = grp.items.findIndex((it) => it.commandId === 'file_settings');
+          const items = [...grp.items];
+          items.splice(idx >= 0 ? idx : items.length, 0, { commandId: 'custom_fields', size: 'large' as const });
+          return { ...grp, items };
+        }),
       };
     }),
   };
@@ -289,8 +311,10 @@ function loadSettings(): AppSettings {
       ...parsed,
       ribbon: ensureTableColumnsInRibbon(
         ensureHelpInRibbon(
-          ensureFileSettingsInRibbon(
-            parsed.ribbon?.tabs?.length ? parsed.ribbon : fallback.ribbon
+          ensureCustomFieldsInRibbon(
+            ensureFileSettingsInRibbon(
+              parsed.ribbon?.tabs?.length ? parsed.ribbon : fallback.ribbon
+            )
           )
         )
       ),
@@ -383,6 +407,7 @@ export default function App() {
   const [backstageSection, setBackstageSection] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [fileSettingsTab, setFileSettingsTab] = useState<'bars' | 'columns' | 'task_table' | 'working_time' | 'gantt' | null>(null);
+  const [customFieldsModalOpen, setCustomFieldsModalOpen] = useState(false);
   const [tableColumnsView, setTableColumnsView] = useState<OtherTableViewId | null>(null);
   const [baselineModalOpen, setBaselineModalOpen] = useState(false);
   const [helpSection, setHelpSection] = useState<HelpSectionId | null>(null);
@@ -1368,6 +1393,9 @@ export default function App() {
       case 'edit_calendars':
         setFileSettingsTab('working_time');
         break;
+      case 'custom_fields':
+        setCustomFieldsModalOpen(true);
+        break;
       case 'project_info':
         setBackstageSection('info');
         break;
@@ -1807,6 +1835,40 @@ export default function App() {
             notify('Reset columns to defaults');
           }}
           onClose={() => setTableColumnsView(null)}
+        />
+      )}
+
+      {customFieldsModalOpen && (
+        <CustomFieldsModal
+          project={scheduled.project}
+          previewTask={scheduled.project.tasks.find((t) => t.id === selectedTaskId) ?? scheduled.project.tasks[0] ?? null}
+          durationUnit={settings.fileSettings.durationUnit}
+          workingTime={settings.fileSettings.workingTime}
+          tokens={tokens}
+          onSave={(nextFields, addedIds, removedIds) => {
+            setProject((prev) => ({ ...prev, customFields: nextFields }));
+            if (addedIds.length > 0 || removedIds.length > 0) {
+              const removedSet = new Set(removedIds.map((id) => `cf:${id}`));
+              setSettings((prev) => {
+                const kept = prev.fileSettings.visibleColumns.filter((c) => !removedSet.has(c));
+                const withAdded = [...kept];
+                for (const id of addedIds) {
+                  const colId = `cf:${id}` as const;
+                  if (!withAdded.includes(colId)) withAdded.push(colId);
+                }
+                return {
+                  ...prev,
+                  fileSettings: {
+                    ...prev.fileSettings,
+                    visibleColumns: normalizeVisibleColumns(withAdded),
+                  },
+                };
+              });
+            }
+            setCustomFieldsModalOpen(false);
+            notify(`Saved ${nextFields.length} custom field${nextFields.length === 1 ? '' : 's'}`);
+          }}
+          onClose={() => setCustomFieldsModalOpen(false)}
         />
       )}
 

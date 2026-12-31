@@ -168,15 +168,25 @@ export function FileSettingsModal({
   };
 
   // Ordered display list: pinned ID/WBS/Task Name first (fixed), then visible adjustable columns in order, then hidden adjustable ones
+  const allAvailableColumns = [
+    ...ALL_COLUMNS,
+    ...(project.customFields ?? []).map((cf) => ({
+      id: `cf:${cf.fieldId}` as TaskColumnId,
+      label: `${cf.name} (${cf.fieldType})`,
+      defaultVisible: true,
+      width: 112,
+      align: (cf.fieldType === 'number' || cf.fieldType === 'duration' ? 'right' : 'left') as 'left' | 'right',
+    })),
+  ];
   const normalizedCols = normalizeVisibleColumns(draft.visibleColumns);
   const pinnedDisplay = PINNED_COLUMN_IDS.map((id) => ALL_COLUMNS.find((c) => c.id === id)).filter(
     (c): c is NonNullable<typeof c> => Boolean(c)
   );
   const visibleMovable = normalizedCols
     .filter((id) => !PINNED_COLUMN_IDS.includes(id))
-    .map((id) => ALL_COLUMNS.find((c) => c.id === id))
+    .map((id) => allAvailableColumns.find((c) => c.id === id))
     .filter((c): c is NonNullable<typeof c> => Boolean(c));
-  const hiddenMovable = ALL_COLUMNS.filter(
+  const hiddenMovable = allAvailableColumns.filter(
     (c) => !PINNED_COLUMN_IDS.includes(c.id) && !normalizedCols.includes(c.id)
   );
   const orderedColumns = [...pinnedDisplay, ...visibleMovable, ...hiddenMovable];

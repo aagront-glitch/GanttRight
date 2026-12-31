@@ -8,6 +8,12 @@ GanttRight is a clean-room project management and CPM scheduling application del
 
 ## What's New in GanttRight 1.3 (`v1.3.0` — Latest Production Release)
 
+- **Task Custom Fields (Up to 30 per Project, Tasks Only):** Open **Project → Properties → Custom Fields** on both the Web Workbench and Linux Desktop (`ganttcraft/core/custom_fields.py`, `ganttcraft/ui/custom_fields_dialog.py`, `src/ganttcraft/customFields.ts`, `src/components/ganttcraft/CustomFieldsModal.tsx`):
+  - **Custom Field Name Validation:** Format-restricted naming that prevents reserved project field names and duplicates within the same file.
+  - **Summary Rows Rollup Pull-Down (Default: `None (Blank)`):** Positioned directly after the field name with clear, plain-language options: `None (Blank)`, `Compute Using Formula`, `Sum (Total of Subtasks)`, `Average (Mean of Subtasks)`, `Minimum (Lowest / Earliest Subtask)`, `Maximum (Highest / Latest Subtask)`, `Count (Number of Subtasks)`, `Any Yes (Yes if Any Subtask is Yes)`, and `All Yes (Yes if Every Subtask is Yes)`.
+  - **5 Supported Field Types:** `Date`, `Duration`, `Text`, `Flag`, and `Number`.
+  - **Formula Editor & MS Project Functions:** Large monospace formula area where an optional leading `=` is accepted and ignored during evaluation. Includes a safe zero-`eval` parser/evaluator supporting standard math, comparison, logical, and text operators, field/function insert menus, live preview, chaining with cycle detection, and standard Microsoft Project custom field functions (Conditional, Project & Date/Time, Conversion, Math, and Text).
+  - **Table & File Integration:** Custom fields render as toggleable, reorderable Task Sheet columns (including Project Summary Row rollups), persist in MSPDI XML via `<GanttRightCustomFields>` (including the `summary` rollup setting), and export dynamically to CSV.
 - **Headless Linux CLI Support (`ganttright` / `python -m ganttcraft`):** CLI mode is supported for the specific headless commands below (zero display server or PyQt6 import required; interactive editing, Gantt rendering, and layout customization remain in the GUI):
   - `info <file> [--json]` — Project summary, schedule span, task/resource/milestone counts, critical path IDs, overallocations, and missed deadlines.
   - `check <file> [--strict] [--json]` — Schedule validator detecting circular dependencies, dangling/self links, missed deadlines, overallocations, and zero-duration non-milestones (exit codes `0` pass, `1` issues, `2` error).
@@ -77,9 +83,9 @@ All Linux release archives target **`amd64` (`x86_64`)** and exclude `.zip` file
 | Format | Import | Export | Details |
 | --- | :---: | :---: | --- |
 | **Microsoft Project (`.mpp`)** | Yes | — | **Web:** MPP14+ (Project 2010–365) via `mpp-reader-js`. **Linux:** Native zero-Java MPP14+ reader (Project 2010–365, pure Python stdlib) + optional `mpxj` & Java JRE for Project 98–2007. |
-| **MS Project XML (`mspdi_pj12.xsd`)** | Yes | Yes | MS Project 2007 XML schema (`SaveVersion=12`, strict element order, `UID 0` project notes, ISO-8601 durations, tenths-of-minute lag/slack, numeric MSPDI enums, baselines `0–9`, holiday exceptions). |
+| **MS Project XML (`mspdi_pj12.xsd`)** | Yes | Yes | MS Project 2007 XML schema (`SaveVersion=12`, strict element order, `UID 0` project notes, ISO-8601 durations, tenths-of-minute lag/slack, numeric MSPDI enums, baselines `0–9`, holiday exceptions, and `<GanttRightCustomFields>` definitions including formulas & summary row rollups). |
 | **Legacy MPX (`.mpx`)** | Yes *(Linux)* | — | Text-delimited records `30` (project), `50` (resources), `70` (tasks/predecessors), and `75` (assignments). |
-| **CSV (`.csv`)** | — | Yes | Dynamically exports every exposable Task Sheet column containing values (RFC-4180 escaped, honoring configured duration units). |
+| **CSV (`.csv`)** | — | Yes | Dynamically exports every exposable Task Sheet column containing values, including evaluated task custom fields (RFC-4180 escaped, honoring configured duration units). |
 | **PDF (`.pdf`)** | — | Yes *(Linux)* | Rendered via Qt `QPrinter` (`PdfFormat`). |
 
 ---
@@ -90,17 +96,17 @@ All Linux release archives target **`amd64` (`x86_64`)** and exclude `.zip` file
 GanttRight/
 ├── src/                                # React + TypeScript + Vite web workbench
 │   ├── App.tsx                         # Main app state, grouped undo, .mpp/XML/CSV I/O, Help wiring
-│   ├── components/ganttcraft/          # Ribbon, Gantt split view, Backstage, File Settings,
+│   ├── components/ganttcraft/          # Ribbon, Gantt split view, Backstage, File Settings, Custom Fields,
 │   │                                   #   Save Baseline, Help Center, Options, alternate views
-│   └── ganttcraft/                     # CPM scheduler, timephased.ts, recovery.ts, mppImport.ts,
+│   └── ganttcraft/                     # CPM scheduler, customFields.ts, timephased.ts, recovery.ts, mppImport.ts,
 │                                       #   MSPDI XML/CSV export, linuxBundle.ts (pinned to GanttRight-1.3)
 ├── linux_app/                          # Linux desktop releases (organized by version)
 │   ├── GanttRight-1.3/                 # LATEST BASELINED PRODUCTION RELEASE (v1.3.0, Desktop + CLI)
-│   │   ├── ganttcraft/                 # cli.py, core/, io/, ui/
+│   │   ├── ganttcraft/                 # cli.py, core/ (incl. custom_fields.py), io/, ui/ (incl. custom_fields_dialog.py)
 │   │   ├── ganttright                  # Executable headless CLI launcher script
-│   │   ├── packaging/                  # AppImage builder (v1.3.0), .desktop, AppStream XML
+│   │   ├── packaging/                  # AppImage builder (v1.3.0), .desktop, AppStream XML, release notes
 │   │   ├── samples/                    # sample_schedule.xml (optional sample to open)
-│   │   ├── tests/                      # 46 unit & regression tests (incl. test_cli.py)
+│   │   ├── tests/                      # 57 unit & regression tests (incl. test_cli.py, test_custom_fields.py)
 │   │   ├── run.sh                      # One-command virtualenv setup & GUI launcher
 │   │   ├── README.md                   # Linux v1.3.0 documentation
 │   │   ├── README.txt                  # Plain-text copy of v1.3.0 README.md
@@ -201,10 +207,10 @@ The build script runs the test suite, packages a PyInstaller `--onedir` bundle, 
 ## Roadmap
 
 ### GanttRight 1.3 *(Current Baselined Production Release)*
-- Full **headless Linux CLI** (`ganttright`), time-phased **Resource Usage** & **Task Usage** grids, interactive **Gantt bar edge-resizing** with single-step undo, **auto-save & crash recovery**, **adjustable column order & persistent widths**, enlarged compact **Fluent Ribbon**, streamlined Help Center & Feedback links, and updated AppImage packaging.
+- **Task Custom Fields (up to 30 per project, tasks only)** with MS Project formula functions, safe zero-`eval` parser, Summary Rows rollup menu (default `None (Blank)`), XML/CSV persistence, and full **headless Linux CLI** (`ganttright`), alongside time-phased **Resource Usage** & **Task Usage** grids, interactive **Gantt bar edge-resizing** with single-step undo, **auto-save & crash recovery**, **adjustable column order & persistent widths**, enlarged compact **Fluent Ribbon**, streamlined Help Center & Feedback links, and updated AppImage packaging.
 
 ### GanttRight 1.3.1+ *(Incremental Future Releases)*
-- **Custom columns and custom fields for tasks** and **crisp PNG / SVG Gantt export** for sharing timelines directly in Slack, email, wikis, and slide decks.
+- **Crisp PNG / SVG Gantt export** for sharing timelines directly in Slack, email, wikis, and slide decks.
 - **Quick Task Search & Filter Bar (`Ctrl+F`)** and optional **baseline variance / “Slipped vs. Baseline” indicator & filter**.
 - **Native `.deb` packaging** with MIME type associations alongside the portable `amd64` AppImage.
 

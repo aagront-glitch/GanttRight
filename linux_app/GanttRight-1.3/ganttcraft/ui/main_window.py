@@ -69,6 +69,12 @@ from ..core.timephased import (
     TimeScale,
     apply_assignment_bucket_work_edit,
 )
+from ..core.custom_fields import (
+    CustomFieldType,
+    SummaryRowAction,
+    evaluate_and_format_custom_field,
+    evaluate_summary_rollup,
+)
 from ..io.config_store import (
     COLUMN_LABELS,
     DEFAULT_RESOURCE_COL_ORDER,
@@ -77,6 +83,7 @@ from ..io.config_store import (
     default_visible_columns,
     duration_unit_suffix,
     format_duration_minutes,
+    is_custom_column_id,
     load_config,
     normalize_resource_col_order,
     normalize_usage_left_col_order,
@@ -92,6 +99,7 @@ from ..io.sample_project import create_blank_project
 from ..io.xml_msp import export_msp_xml, import_msp_xml
 from .backstage import BackstageView
 from .baseline_dialog import SaveBaselineDialog
+from .custom_fields_dialog import CustomFieldsDialog
 from .file_settings_dialog import FileSettingsDialog
 from .gantt_widget import GanttChartWidget
 from .help_dialog import HelpDialog
@@ -577,7 +585,9 @@ class MainWindow(QMainWindow):
             btn.setIcon(make_icon(cid, clr, 16))
 
     def _active_columns(self) -> List[str]:
-        return normalize_visible_columns(list(self.config.file_settings.visible_columns))
+        cols = normalize_visible_columns(list(self.config.file_settings.visible_columns))
+        valid_cf_cols = {cf.column_id for cf in self.project.custom_fields}
+        return [c for c in cols if (not is_custom_column_id(c)) or c in valid_cf_cols]
 
     def _on_task_column_moved(self, logical_idx: int, old_visual_idx: int, new_visual_idx: int) -> None:
         if self._moving_task_cols or old_visual_idx == new_visual_idx:
@@ -765,6 +775,17 @@ class MainWindow(QMainWindow):
             return ", ".join(names)
         if col_id == "constraint":
             return task.constraint_type.label
+        if is_custom_column_id(col_id):
+            cf = self.project.get_custom_field(col_id[3:])
+            if cf is not None:
+                return evaluate_and_format_custom_field(
+                    cf,
+                    task,
+                    self.project,
+                    duration_unit=fs.duration_unit,
+                    hours_per_day=fs.hours_per_day,
+                    days_per_week=fs.days_per_week,
+                )
         return ""
 
     def refresh_all(self) -> None:
@@ -774,8 +795,11 @@ class MainWindow(QMainWindow):
         result = Scheduler(self.project).schedule()
 
         cols = self._active_columns()
+        cf_map = {cf.column_id: cf for cf in self.project.custom_fields}
         headers = [
-            f"Dur ({duration_unit_suffix(fs.duration_unit)})" if c == "duration" else COLUMN_LABELS[c]
+            f"Dur ({duration_unit_suffix(fs.duration_unit)})"
+            if c == "duration"
+            else (cf_map[c].name if c in cf_map else COLUMN_LABELS.get(c, c))
             for c in cols
         ]
         self._updating_table = True
@@ -840,6 +864,21 @@ class MainWindow(QMainWindow):
                     txt = min(starts).strftime("%b %d")
                 elif col_id == "finish" and finishes:
                     txt = max(finishes).strftime("%b %d")
+                elif col_id in cf_map:
+                    cf_def = cf_map[col_id]
+                    if cf_def.summary_action == SummaryRowAction.NONE:
+                        txt = ""
+                    elif cf_def.summary_action == SummaryRowAction.FORMULA:
+                        txt = ""
+                    else:
+                        txt = evaluate_summary_rollup(
+                            cf_def,
+                            [tk for tk in self.project.tasks if not tk.summary],
+                            self.project,
+                            duration_unit=fs.duration_unit,
+                            hours_per_day=fs.hours_per_day,
+                            days_per_week=fs.days_per_week,
+                        )
                 else:
                     txt = "—"
                 item = QTableWidgetItem(txt)
@@ -868,8 +907,13 @@ class MainWindow(QMainWindow):
                 item = QTableWidgetItem(self._cell_text_for_column(task, col_id))
                 if task.summary and col_id == "name":
                     item.setFont(bold_font)
-                if col_id in right_align_cols:
+                cf_def = cf_map.get(col_id)
+                if col_id in right_align_cols or (
+                    cf_def is not None and cf_def.field_type in (CustomFieldType.NUMBER, CustomFieldType.DURATION)
+                ):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                elif cf_def is not None and cf_def.field_type == CustomFieldType.FLAG:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 else:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 if bg is not None:
@@ -880,7 +924,7 @@ class MainWindow(QMainWindow):
                     item.setForeground(crit_fg)
                 elif fg_color is not None:
                     item.setForeground(fg_color)
-                if col_id in readonly_cols:
+                if col_id in readonly_cols or cf_def is not None:
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.task_table.setItem(table_row, col_idx, item)
         self._updating_table = False
@@ -1413,6 +1457,8 @@ class MainWindow(QMainWindow):
             self.open_file_settings(initial_tab=2)
         elif cmd == "table_columns":
             self.open_table_columns()
+        elif cmd == "custom_fields":
+            self.open_custom_fields()
         elif cmd == "edit_calendars":
             self.open_file_settings(initial_tab=3)
         elif cmd == "file_settings_gantt":
@@ -1460,6 +1506,36 @@ class MainWindow(QMainWindow):
             self.status_selection.setText(
                 f"Active: {get_baseline_label(rec.slot)} · saved {rec.saved_at.strftime('%b %d, %Y %I:%M %p')}"
             )
+
+    def open_custom_fields(self) -> None:
+        preview_task = (
+            self.project.get_task(self.selected_task_id)
+            if self.selected_task_id is not None
+            else (self.project.tasks[0] if self.project.tasks else None)
+        )
+        fs = self.config.file_settings
+        dialog = CustomFieldsDialog(
+            self.project,
+            preview_task=preview_task,
+            duration_unit=fs.duration_unit,
+            hours_per_day=fs.hours_per_day,
+            days_per_week=fs.days_per_week,
+            parent=self,
+        )
+        if dialog.exec():
+            self.project.custom_fields = list(dialog.fields)
+            cols = list(self.config.file_settings.visible_columns)
+            removed = {f"cf:{fid}" for fid in dialog.removed_field_ids}
+            cols = [c for c in cols if c not in removed]
+            for fid in dialog.added_field_ids:
+                cid = f"cf:{fid}"
+                if cid not in cols:
+                    cols.append(cid)
+            self.config.file_settings.visible_columns = normalize_visible_columns(cols)
+            self._dirty = True
+            save_config(self.config)
+            self.refresh_all()
+            self.status_selection.setText(f"Custom Fields saved ({len(self.project.custom_fields)} / 30)")
 
     def open_file_settings(self, initial_tab: int = 0) -> None:
         dialog = FileSettingsDialog(self.config, self.project, self, initial_tab=initial_tab)

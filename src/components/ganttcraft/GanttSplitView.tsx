@@ -6,6 +6,11 @@ import {
   type OverallocationSlot,
 } from '../../ganttcraft/scheduler';
 import {
+  evaluateAndFormatCustomField,
+  evaluateSummaryRollup,
+  type CustomFieldDef,
+} from '../../ganttcraft/customFields';
+import {
   ALL_COLUMNS,
   CONSTRAINT_LABELS,
   constraintRequiresDate,
@@ -14,6 +19,7 @@ import {
   durationUnitSuffix,
   formatConstraintLabel,
   formatDuration,
+  isCustomColumnId,
   LINK_TYPE_LABELS,
   MAX_TASK_PREDECESSORS,
   MAX_TASK_RESOURCES,
@@ -21,6 +27,7 @@ import {
   PINNED_COLUMN_IDS,
   resolveTableFontCss,
   unitToDays,
+  type ColumnDefinition,
   type ConstraintType,
   type FileSettings,
   type LinkType,
@@ -203,12 +210,32 @@ export function GanttSplitView({
   const colStatusLine = fileSettings.barColors.statusLine ?? tokens.statusLine;
   const colBaseline = fileSettings.barColors.baselineBar ?? '#64748B';
 
+  const customFieldByColId = useMemo(() => {
+    const map = new Map<string, CustomFieldDef>();
+    for (const cf of project.customFields ?? []) {
+      map.set(`cf:${cf.fieldId}`, cf);
+    }
+    return map;
+  }, [project.customFields]);
+
   const visibleColumns = useMemo(() => {
     const normalized = normalizeVisibleColumns(fileSettings.visibleColumns);
     return normalized
-      .map((id) => ALL_COLUMNS.find((c) => c.id === id))
-      .filter((c): c is NonNullable<typeof c> => Boolean(c));
-  }, [fileSettings.visibleColumns]);
+      .map((id): ColumnDefinition | undefined => {
+        const builtIn = ALL_COLUMNS.find((c) => c.id === id);
+        if (builtIn) return builtIn;
+        const cf = customFieldByColId.get(id);
+        if (!cf) return undefined;
+        return {
+          id,
+          label: cf.name,
+          defaultVisible: true,
+          width: 112,
+          align: cf.fieldType === 'number' || cf.fieldType === 'duration' ? 'right' : 'left',
+        };
+      })
+      .filter((c): c is ColumnDefinition => Boolean(c));
+  }, [fileSettings.visibleColumns, customFieldByColId]);
 
   const tt = fileSettings.taskTable ?? createDefaultFileSettings().taskTable;
   const tableFontCss = resolveTableFontCss(tt.fontFamily);
@@ -575,6 +602,40 @@ export function GanttSplitView({
             {formatConstraintLabel(task.constraintType)}
           </td>
         );
+      default: {
+        if (isCustomColumnId(colId)) {
+          const cf = customFieldByColId.get(colId);
+          if (cf) {
+            const val = evaluateAndFormatCustomField(
+              cf,
+              task,
+              project,
+              fileSettings.durationUnit,
+              wt.hoursPerDay,
+              wt.daysPerWeek,
+              wt.workingWeekdays,
+            );
+            const isNum = cf.fieldType === 'number' || cf.fieldType === 'duration';
+            const isFlag = cf.fieldType === 'flag';
+            return (
+              <td
+                key={colId}
+                className={`px-2 border-b border-r text-[11px] whitespace-nowrap ${
+                  isNum ? 'text-right font-mono tabular-nums' : isFlag ? 'text-center font-medium' : 'truncate max-w-[160px]'
+                }`}
+                style={{
+                  ...borderStyle,
+                  color: val === '#ERR' ? '#C50F1F' : undefined,
+                }}
+                title={cf.formula ? `${cf.name}: ${val}` : cf.name}
+              >
+                {val}
+              </td>
+            );
+          }
+        }
+        return null;
+      }
     }
   };
 
@@ -705,6 +766,37 @@ export function GanttSplitView({
                         {fmtShortDate(project.startDate, projectSummary.finishDay, project.holidays, wt.workingWeekdays)}
                       </td>
                     );
+                  }
+                  if (isCustomColumnId(col.id)) {
+                    const cf = customFieldByColId.get(col.id);
+                    if (cf) {
+                      const act = cf.summaryAction ?? 'none';
+                      const txt =
+                        act === 'none' || act === 'formula'
+                          ? ''
+                          : evaluateSummaryRollup(
+                              cf,
+                              project.tasks.filter((t) => !t.summary),
+                              project,
+                              fileSettings.durationUnit,
+                              wt.hoursPerDay,
+                              wt.daysPerWeek,
+                              wt.workingWeekdays,
+                            );
+                      const isNum = cf.fieldType === 'number' || cf.fieldType === 'duration';
+                      const isFlag = cf.fieldType === 'flag';
+                      return (
+                        <td
+                          key={col.id}
+                          className={`px-2 border-b border-r whitespace-nowrap ${
+                            isNum ? 'text-right font-mono tabular-nums' : isFlag ? 'text-center' : ''
+                          }`}
+                          style={baseStyle}
+                        >
+                          {txt}
+                        </td>
+                      );
+                    }
                   }
                   return (
                     <td key={col.id} className="px-2 border-b border-r" style={{ ...baseStyle, color: tokens.muted }}>

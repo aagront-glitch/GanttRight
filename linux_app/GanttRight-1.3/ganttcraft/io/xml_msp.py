@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Dict, Optional
 
 from ..core.calendar import Calendar, CalendarException, STANDARD_SHIFTS, TimeRange, default_standard_calendar
+from ..core.custom_fields import CustomFieldDef, CustomFieldType, MAX_CUSTOM_FIELDS, SummaryRowAction
 from ..core.models import (
     Assignment,
     BaselineRecord,
@@ -397,6 +398,38 @@ def import_msp_xml(xml_text: str) -> Project:
                 project.assignments.append(asn)
                 project.next_assignment_id = max(project.next_assignment_id, uid + 1)
 
+        elif sname == "GanttRightCustomFields":
+            for cf_el in section:
+                if _local_tag(cf_el.tag) != "CustomField":
+                    continue
+                if len(project.custom_fields) >= MAX_CUSTOM_FIELDS:
+                    break
+                fid = (cf_el.attrib.get("id") or "").strip()
+                fname = (cf_el.attrib.get("name") or "").strip()
+                ftype_raw = (cf_el.attrib.get("type") or "text").strip().lower()
+                if not fid or not fname:
+                    continue
+                try:
+                    ftype = CustomFieldType(ftype_raw)
+                except ValueError:
+                    ftype = CustomFieldType.TEXT
+                sact_raw = (cf_el.attrib.get("summary") or "none").strip().lower()
+                try:
+                    sact = SummaryRowAction(sact_raw)
+                except ValueError:
+                    sact = SummaryRowAction.NONE
+                formula_el = _child_elem(cf_el, "Formula")
+                formula = formula_el.text if (formula_el is not None and formula_el.text is not None) else ""
+                project.custom_fields.append(
+                    CustomFieldDef(
+                        field_id=fid,
+                        name=fname,
+                        field_type=ftype,
+                        formula=formula,
+                        summary_action=sact,
+                    )
+                )
+
     Scheduler(project).schedule()
     return project
 
@@ -639,6 +672,23 @@ def export_msp_xml(project: Project, duration_unit: str = "days") -> str:
         sub(a_el, "WorkContour", str(CONTOUR_TO_INT.get(asn.contour, 0)))
         if asn.fixed_cost:
             sub(a_el, "Cost", f"{asn.fixed_cost:.2f}")
+
+    # GanttRight Task Custom Fields definitions (up to 30, tasks only)
+    if project.custom_fields:
+        cfs_el = ET.SubElement(root, f"{{{MSP_NS}}}GanttRightCustomFields")
+        for cf in project.custom_fields[:MAX_CUSTOM_FIELDS]:
+            cf_el = ET.SubElement(
+                cfs_el,
+                f"{{{MSP_NS}}}CustomField",
+                {
+                    "id": cf.field_id,
+                    "name": cf.name,
+                    "type": cf.field_type.value,
+                    "summary": cf.summary_action.value,
+                },
+            )
+            f_el = ET.SubElement(cf_el, f"{{{MSP_NS}}}Formula")
+            f_el.text = cf.formula
 
     ET.indent(root, space="  ")
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
