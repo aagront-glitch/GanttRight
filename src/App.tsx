@@ -55,6 +55,7 @@ import {
   getBaselineLabel,
   MAX_TASK_PREDECESSORS,
   MAX_TASK_RESOURCES,
+  normalizeVisibleColumns,
   THEME_TOKENS,
   type AppSettings,
   type BaselineRecord,
@@ -209,7 +210,7 @@ const OTHER_TABLE_COLUMNS_META: Record<
     title: 'Resource Usage Columns',
     subtitle: 'Choose which columns appear on the left Table Area.',
     columns: [
-      { id: 'id', label: 'ID' },
+      { id: 'id', label: 'ID', locked: true },
       { id: 'name', label: 'Resource / Task', locked: true },
       { id: 'details', label: 'Details' },
       { id: 'work', label: 'Total' },
@@ -220,7 +221,7 @@ const OTHER_TABLE_COLUMNS_META: Record<
     title: 'Task Usage Columns',
     subtitle: 'Choose which columns appear on the left Table Area.',
     columns: [
-      { id: 'id', label: 'ID' },
+      { id: 'id', label: 'ID', locked: true },
       { id: 'name', label: 'Task / Resource', locked: true },
       { id: 'details', label: 'Details' },
       { id: 'work', label: 'Total' },
@@ -269,7 +270,7 @@ function loadSettings(): AppSettings {
     usageLeftColWidths5: [74, 210, 82, 72, 128],
     usageDetailRows: [...DEFAULT_USAGE_DETAIL_ROWS],
     autoSaveEnabled: true,
-    autoSaveIntervalMinutes: 2,
+    autoSaveIntervalMinutes: 1,
     autoSaveKeepBackups: 5,
   };
   try {
@@ -296,6 +297,11 @@ function loadSettings(): AppSettings {
       fileSettings: {
         ...defaultFile,
         ...(parsed.fileSettings ?? {}),
+        visibleColumns: normalizeVisibleColumns(
+          Array.isArray(parsed.fileSettings?.visibleColumns)
+            ? parsed.fileSettings.visibleColumns
+            : defaultFile.visibleColumns
+        ),
         barColors: {
           ...defaultFile.barColors,
           ...(parsed.fileSettings?.barColors ?? {}),
@@ -326,6 +332,25 @@ function loadSettings(): AppSettings {
           ? (parsed.usageLeftColWidths5.map((w) => Math.max(48, Math.min(560, Number(w) || 96))) as [number, number, number, number, number])
           : [74, 210, 82, 72, 128],
       usageDetailRows: dedupedDetails.length > 0 ? dedupedDetails : [...DEFAULT_USAGE_DETAIL_ROWS],
+      tableHiddenColumns: parsed.tableHiddenColumns
+        ? {
+            ...parsed.tableHiddenColumns,
+            ...(Array.isArray(parsed.tableHiddenColumns.resource_usage)
+              ? {
+                  resource_usage: parsed.tableHiddenColumns.resource_usage.filter(
+                    (c) => c !== 'id' && c !== 'name'
+                  ),
+                }
+              : {}),
+            ...(Array.isArray(parsed.tableHiddenColumns.task_usage)
+              ? {
+                  task_usage: parsed.tableHiddenColumns.task_usage.filter(
+                    (c) => c !== 'id' && c !== 'name'
+                  ),
+                }
+              : {}),
+          }
+        : undefined,
     };
   } catch {
     return fallback;
@@ -1450,6 +1475,15 @@ export default function App() {
           onAssignResource={handleAssignResource}
           onUpdateAssignment={handleUpdateAssignment}
           onRemoveAssignment={handleRemoveAssignment}
+          onReorderColumns={(nextCols) => {
+            setSettings((s) => ({
+              ...s,
+              fileSettings: {
+                ...s.fileSettings,
+                visibleColumns: normalizeVisibleColumns(nextCols),
+              },
+            }));
+          }}
           onCloseInspector={() => setSettings((s) => ({ ...s, showInspector: false }))}
         />
       ) : (
@@ -1463,6 +1497,8 @@ export default function App() {
           usageTimescale={settings.usageTimescale ?? 'day'}
           usageDateFormats={settings.usageDateFormats ?? DEFAULT_DATE_FORMATS}
           usageLeftColWidths={settings.usageLeftColWidths5 ?? [74, 210, 82, 72, 128]}
+          usageLeftColOrder={settings.usageLeftColOrder ?? ['details', 'work', 'info']}
+          resourceColOrder={settings.resourceColOrder ?? ['initials', 'type', 'maxUnits', 'standardRate', 'group', 'action']}
           usageDetailRows={settings.usageDetailRows ?? DEFAULT_USAGE_DETAIL_ROWS}
           tableHiddenColumns={settings.tableHiddenColumns}
           usageExpandSignal={usageExpandSignal}
@@ -1480,6 +1516,12 @@ export default function App() {
           }
           onUsageLeftColWidthsChange={(widths) =>
             setSettings((s) => ({ ...s, usageLeftColWidths5: widths }))
+          }
+          onUsageLeftColOrderChange={(order) =>
+            setSettings((s) => ({ ...s, usageLeftColOrder: order }))
+          }
+          onResourceColOrderChange={(order) =>
+            setSettings((s) => ({ ...s, resourceColOrder: order }))
           }
           onUsageDetailRowsChange={(rows) =>
             setSettings((s) => ({ ...s, usageDetailRows: rows }))
@@ -1730,15 +1772,39 @@ export default function App() {
           hiddenColumnIds={settings.tableHiddenColumns?.[tableColumnsView] ?? []}
           tokens={tokens}
           onApply={(hiddenIds) => {
+            const sanitized =
+              tableColumnsView === 'resource_usage' || tableColumnsView === 'task_usage'
+                ? hiddenIds.filter((c) => c !== 'id' && c !== 'name')
+                : hiddenIds;
             setSettings((prev) => ({
               ...prev,
               tableHiddenColumns: {
                 ...(prev.tableHiddenColumns ?? {}),
-                [tableColumnsView]: hiddenIds,
+                [tableColumnsView]: sanitized,
               },
             }));
             setTableColumnsView(null);
             notify('Updated table columns');
+          }}
+          onResetDefaults={() => {
+            setSettings((prev) => ({
+              ...prev,
+              tableHiddenColumns: {
+                ...(prev.tableHiddenColumns ?? {}),
+                [tableColumnsView]: [],
+              },
+              ...(tableColumnsView === 'resources'
+                ? { resourceColOrder: ['initials', 'type', 'maxUnits', 'standardRate', 'group', 'action'] }
+                : {}),
+              ...(tableColumnsView === 'resource_usage' || tableColumnsView === 'task_usage'
+                ? {
+                    usageLeftColOrder: ['details', 'work', 'info'] as Array<'details' | 'work' | 'info'>,
+                    usageLeftColWidths5: [74, 210, 82, 72, 128] as [number, number, number, number, number],
+                  }
+                : {}),
+            }));
+            setTableColumnsView(null);
+            notify('Reset columns to defaults');
           }}
           onClose={() => setTableColumnsView(null)}
         />

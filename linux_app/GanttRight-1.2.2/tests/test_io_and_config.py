@@ -18,8 +18,12 @@ from ganttcraft.io.config_store import (
     RibbonItemConfig,
     RibbonTabConfig,
     default_ribbon_config,
+    default_visible_columns,
     format_duration_minutes,
     load_config,
+    normalize_resource_col_order,
+    normalize_usage_left_col_order,
+    normalize_visible_columns,
     save_config,
     unit_to_minutes,
 )
@@ -198,7 +202,7 @@ class TestIoAndConfig(unittest.TestCase):
             loaded = load_config(cfg_path)
             fs = loaded.file_settings
             self.assertEqual(fs.duration_unit, "hours")
-            self.assertEqual(fs.visible_columns, ["wbs", "name", "duration", "start", "finish"])
+            self.assertEqual(fs.visible_columns, ["id", "wbs", "name", "duration", "start", "finish"])
             self.assertEqual(fs.bar_colors["task_bar"], "#118844")
             self.assertEqual(fs.bar_radius, 9)
             self.assertFalse(fs.bar_3d)
@@ -400,6 +404,65 @@ class TestIoAndConfig(unittest.TestCase):
         inspector_src = (root / "ganttcraft" / "ui" / "task_inspector.py").read_text(encoding="utf-8")
         self.assertIn("QStyle.ControlElement.CE_ComboBoxLabel", inspector_src)
         self.assertIn("painter.end()", inspector_src)
+
+    def test_normalize_visible_columns_and_pinned_headers(self) -> None:
+        self.assertEqual(
+            normalize_visible_columns(["duration", "name", "slack", "percent", "wbs", "slack", "unknown"]),
+            ["id", "wbs", "name", "duration", "slack", "percent"],
+        )
+        self.assertEqual(
+            normalize_visible_columns(["finish", "start"]),
+            ["id", "name", "finish", "start"],
+        )
+        self.assertEqual(
+            default_visible_columns()[:3],
+            ["id", "wbs", "name"],
+        )
+
+        root = Path(__file__).resolve().parent.parent
+        main_src = (root / "ganttcraft" / "ui" / "main_window.py").read_text(encoding="utf-8")
+        self.assertIn("_on_task_column_moved", main_src)
+        self.assertIn("_enforce_pinned_header_prefix", main_src)
+        self.assertIn("resource_table.horizontalHeader().setSectionsMovable(True)", main_src)
+
+        fs_src = (root / "ganttcraft" / "ui" / "file_settings_dialog.py").read_text(encoding="utf-8")
+        self.assertIn("Fixed · Always shown", fs_src)
+        self.assertIn("Fixed position", fs_src)
+
+        web_root = root.parent.parent / "src"
+        if web_root.is_dir():
+            gantt_src = (web_root / "components" / "ganttcraft" / "GanttSplitView.tsx").read_text(encoding="utf-8")
+            self.assertIn("PINNED_COLUMN_IDS", gantt_src)
+            other_src = (web_root / "components" / "ganttcraft" / "OtherViews.tsx").read_text(encoding="utf-8")
+            self.assertIn("Fixed column position", other_src)
+            modal_src = (web_root / "components" / "ganttcraft" / "TableColumnsModal.tsx").read_text(encoding="utf-8")
+            self.assertIn("Reset Columns to Default", modal_src)
+
+        self.assertEqual(
+            normalize_resource_col_order(["group", "type", "group", "bogus"]),
+            ["group", "type", "maxUnits", "standardRate"],
+        )
+        self.assertEqual(
+            normalize_usage_left_col_order(["info", "details", "bogus"]),
+            ["info", "details", "work"],
+        )
+        dlg_src = (root / "ganttcraft" / "ui" / "table_columns_dialog.py").read_text(encoding="utf-8")
+        self.assertIn("Reset Columns to Default", dlg_src)
+        self.assertIn("self.reset_requested", dlg_src)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg = AppConfig(
+                resource_col_order=["group", "standardRate", "maxUnits", "type"],
+                usage_left_col_order=["work", "info", "details"],
+                task_col_widths={"id": 52, "duration": 95},
+                resource_col_widths={"type": 110, "group": 160},
+            )
+            save_config(cfg, cfg_path)
+            loaded = load_config(cfg_path)
+            self.assertEqual(loaded.resource_col_order, ["group", "standardRate", "maxUnits", "type"])
+            self.assertEqual(loaded.usage_left_col_order, ["work", "info", "details"])
+            self.assertEqual(loaded.task_col_widths, {"id": 52, "duration": 95})
+            self.assertEqual(loaded.resource_col_widths, {"type": 110, "group": 160})
 
 
 # ---------------------------------------------------------------------------

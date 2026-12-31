@@ -15,9 +15,9 @@ from .xml_msp import export_msp_xml, import_msp_xml
 
 
 def default_recovery_dir() -> Path:
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(xdg) if xdg else Path.home() / ".config"
-    return base / "ganttcraft" / "recovery"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".local" / "share"
+    return base / "GanttRight" / "recovery"
 
 
 def _atomic_write_text(path: Path, text: str) -> None:

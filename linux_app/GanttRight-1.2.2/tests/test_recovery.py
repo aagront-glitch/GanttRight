@@ -98,6 +98,13 @@ class TestRecovery(unittest.TestCase):
             self.assertEqual(loaded.autosave_interval_minutes, 10)
             self.assertEqual(loaded.autosave_keep_backups, 12)
 
+        self.assertEqual(AppConfig().autosave_interval_minutes, 1)
+        from ganttcraft.io.recovery import default_recovery_dir
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {"XDG_DATA_HOME": "/tmp/xdg_data_test"}, clear=False):
+            self.assertEqual(default_recovery_dir(), Path("/tmp/xdg_data_test/GanttRight/recovery"))
+
         root = Path(__file__).resolve().parent.parent
         main_src = (root / "ganttcraft" / "ui" / "main_window.py").read_text(encoding="utf-8")
         for needle in (

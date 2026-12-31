@@ -25,12 +25,14 @@ interface UsageGridViewProps {
   timescale: UsageTimeScale;
   dateFormats: Record<UsageTimeScale, string>;
   leftColWidths: [number, number, number, number, number];
+  leftColOrder?: Array<'details' | 'work' | 'info'>;
   detailRows: UsageDetailField[];
   hiddenLeftCols?: string[];
   expandSignal?: { kind: 'expand' | 'collapse'; seq: number } | null;
   onTimescaleChange: (scale: UsageTimeScale) => void;
   onDateFormatChange: (scale: UsageTimeScale, fmt: string) => void;
   onLeftColWidthsChange: (widths: [number, number, number, number, number]) => void;
+  onLeftColOrderChange?: (order: Array<'details' | 'work' | 'info'>) => void;
   onDetailRowsChange: (rows: UsageDetailField[]) => void;
   onEditBucketWork?: (
     assignmentId: number,
@@ -43,6 +45,7 @@ interface UsageGridViewProps {
 }
 
 const ALL_DETAIL_FIELDS: UsageDetailField[] = ['work', 'actual_work', 'remaining_work'];
+const DEFAULT_OPTIONAL_LEFT_ORDER: Array<'details' | 'work' | 'info'> = ['details', 'work', 'info'];
 
 export function UsageGridView({
   mode,
@@ -53,12 +56,14 @@ export function UsageGridView({
   timescale,
   dateFormats,
   leftColWidths,
+  leftColOrder,
   detailRows,
   hiddenLeftCols = [],
   expandSignal,
   onTimescaleChange,
   onDateFormatChange,
   onLeftColWidthsChange,
+  onLeftColOrderChange,
   onDetailRowsChange,
   onEditBucketWork,
   onOpenTaskDetails,
@@ -68,6 +73,8 @@ export function UsageGridView({
   const [overallocatedOnly, setOverallocatedOnly] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const [didInitExpand, setDidInitExpand] = useState(false);
+  const [dragCol, setDragCol] = useState<'details' | 'work' | 'info' | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<'details' | 'work' | 'info' | null>(null);
   const [editingCell, setEditingCell] = useState<{
     assignmentId: number;
     bucketIdx: number;
@@ -187,10 +194,48 @@ export function UsageGridView({
 
   const colW = suggestedColumnWidth(timescale, activeFormat);
   const isDark = tokens.windowBg === '#1E1E1E';
-  const showIdCol = !hiddenLeftCols.includes('id');
   const showDetailsCol = !hiddenLeftCols.includes('details');
   const showWorkCol = !hiddenLeftCols.includes('work');
   const showInfoCol = !hiddenLeftCols.includes('info');
+
+  const normalizedOptOrder: Array<'details' | 'work' | 'info'> = (() => {
+    const raw = leftColOrder ?? DEFAULT_OPTIONAL_LEFT_ORDER;
+    const seen = new Set<'details' | 'work' | 'info'>();
+    const out: Array<'details' | 'work' | 'info'> = [];
+    for (const k of raw) {
+      if (DEFAULT_OPTIONAL_LEFT_ORDER.includes(k) && !seen.has(k)) {
+        seen.add(k);
+        out.push(k);
+      }
+    }
+    for (const k of DEFAULT_OPTIONAL_LEFT_ORDER) {
+      if (!seen.has(k)) out.push(k);
+    }
+    return out;
+  })();
+
+  const optionalColMeta: Record<
+    'details' | 'work' | 'info',
+    { idx: 2 | 3 | 4; label: string; align: string; visible: boolean }
+  > = {
+    details: { idx: 2, label: 'Details', align: 'text-left', visible: showDetailsCol },
+    work: { idx: 3, label: 'Total', align: 'text-right', visible: showWorkCol },
+    info: { idx: 4, label: 'Info', align: 'text-left', visible: showInfoCol },
+  };
+
+  const dropOptionalCol = (
+    source: 'details' | 'work' | 'info',
+    target: 'details' | 'work' | 'info'
+  ) => {
+    if (source === target || !onLeftColOrderChange) return;
+    const next = [...normalizedOptOrder];
+    const from = next.indexOf(source);
+    const to = next.indexOf(target);
+    if (from < 0 || to < 0) return;
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    onLeftColOrderChange(next);
+  };
 
   const visibleCols: Array<{
     idx: 0 | 1 | 2 | 3 | 4;
@@ -199,11 +244,17 @@ export function UsageGridView({
     align: string;
     width: number;
   }> = [
-    ...(showIdCol ? [{ idx: 0 as const, key: 'id' as const, label: 'ID', align: 'text-left', width: leftColWidths[0] }] : []),
+    { idx: 0 as const, key: 'id' as const, label: 'ID', align: 'text-left', width: leftColWidths[0] },
     { idx: 1 as const, key: 'name' as const, label: mode === 'resource' ? 'Resource / Task' : 'Task / Resource', align: 'text-left', width: leftColWidths[1] },
-    ...(showDetailsCol ? [{ idx: 2 as const, key: 'details' as const, label: 'Details', align: 'text-left', width: leftColWidths[2] }] : []),
-    ...(showWorkCol ? [{ idx: 3 as const, key: 'work' as const, label: 'Total', align: 'text-right', width: leftColWidths[3] }] : []),
-    ...(showInfoCol ? [{ idx: 4 as const, key: 'info' as const, label: 'Info', align: 'text-left', width: leftColWidths[4] }] : []),
+    ...normalizedOptOrder
+      .filter((k) => optionalColMeta[k].visible)
+      .map((k) => ({
+        idx: optionalColMeta[k].idx,
+        key: k,
+        label: optionalColMeta[k].label,
+        align: optionalColMeta[k].align,
+        width: leftColWidths[optionalColMeta[k].idx],
+      })),
   ];
 
   let runningLeft = 0;
@@ -432,36 +483,72 @@ export function UsageGridView({
 
             <thead className="sticky top-0 z-20">
               <tr style={{ background: tokens.surfaceAlt, color: tokens.muted }}>
-                {colPositions.map((col) => (
-                  <th
-                    key={col.key}
-                    className={`sticky z-30 h-[42px] px-2 font-semibold border-b border-r select-none ${col.align}`}
-                    style={{
-                      left: col.left,
-                      width: col.width,
-                      minWidth: col.width,
-                      maxWidth: col.width,
-                      background: tokens.surfaceAlt,
-                      borderColor: tokens.border,
-                      boxShadow: col.key === lastVisibleKey ? leftDividerShadow : undefined,
-                    }}
-                  >
-                    <span className="block truncate">{col.label}</span>
-                    <div
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label={`Resize ${col.label} column`}
-                      title="Drag to resize column width"
-                      onPointerDown={(e) => startResize(col.idx, e)}
-                      className="absolute right-[-3px] top-0 h-full w-[7px] cursor-col-resize z-40 group flex items-center justify-center"
+                {colPositions.map((col) => {
+                  const isPinned = col.key === 'id' || col.key === 'name';
+                  const optKey = isPinned ? null : (col.key as 'details' | 'work' | 'info');
+                  const isDropTarget = optKey !== null && dragOverCol === optKey;
+                  return (
+                    <th
+                      key={col.key}
+                      draggable={!isPinned && Boolean(onLeftColOrderChange)}
+                      title={
+                        isPinned
+                          ? 'Fixed column position'
+                          : 'Drag to reorder column (ID and Name remain fixed)'
+                      }
+                      onDragStart={() => {
+                        if (optKey) setDragCol(optKey);
+                      }}
+                      onDragOver={(e) => {
+                        if (optKey && dragCol && dragCol !== optKey) {
+                          e.preventDefault();
+                          setDragOverCol(optKey);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (optKey && dragOverCol === optKey) setDragOverCol(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (optKey && dragCol) dropOptionalCol(dragCol, optKey);
+                        setDragCol(null);
+                        setDragOverCol(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragCol(null);
+                        setDragOverCol(null);
+                      }}
+                      className={`sticky z-30 h-[42px] px-2 font-semibold border-b border-r select-none ${col.align} ${
+                        !isPinned && onLeftColOrderChange ? 'cursor-grab active:cursor-grabbing' : ''
+                      }`}
+                      style={{
+                        left: col.left,
+                        width: col.width,
+                        minWidth: col.width,
+                        maxWidth: col.width,
+                        background: tokens.surfaceAlt,
+                        borderColor: tokens.border,
+                        borderLeft: isDropTarget ? `2px solid ${tokens.accent}` : undefined,
+                        boxShadow: col.key === lastVisibleKey ? leftDividerShadow : undefined,
+                      }}
                     >
-                      <span
-                        className="w-[2px] h-full opacity-0 group-hover:opacity-100 transition-opacity"
-                        style={{ background: tokens.accent }}
-                      />
-                    </div>
-                  </th>
-                ))}
+                      <span className="block truncate">{col.label}</span>
+                      <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={`Resize ${col.label} column`}
+                        title="Drag to resize column width"
+                        onPointerDown={(e) => startResize(col.idx, e)}
+                        className="absolute right-[-3px] top-0 h-full w-[7px] cursor-col-resize z-40 group flex items-center justify-center"
+                      >
+                        <span
+                          className="w-[2px] h-full opacity-0 group-hover:opacity-100 transition-opacity"
+                          style={{ background: tokens.accent }}
+                        />
+                      </div>
+                    </th>
+                  );
+                })}
 
                 {grid.buckets.map((b) => {
                   const lines = formatBucketHeader(b, timescale, activeFormat);

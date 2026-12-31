@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 ALL_COLUMNS: List[tuple[str, str, bool]] = [
-    ("id", "ID", False),
+    ("id", "ID", True),
     ("wbs", "WBS", True),
     ("name", "Task Name", True),
     ("duration", "Duration", True),
@@ -24,10 +24,27 @@ ALL_COLUMNS: List[tuple[str, str, bool]] = [
 ]
 
 COLUMN_LABELS: Dict[str, str] = {cid: label for cid, label, _ in ALL_COLUMNS}
+PINNED_COLUMN_IDS: tuple[str, ...] = ("id", "wbs", "name")
+ALWAYS_VISIBLE_COLUMN_IDS: tuple[str, ...] = ("id", "name")
+
+
+def normalize_visible_columns(cols: List[str]) -> List[str]:
+    """Keep ID, optional WBS, and Task Name fixed at the front; preserve custom order for all other columns."""
+    valid = set(COLUMN_LABELS)
+    seen: set[str] = set()
+    unique: List[str] = []
+    for cid in cols:
+        c = str(cid)
+        if c in valid and c not in seen:
+            seen.add(c)
+            unique.append(c)
+    has_wbs = "wbs" in unique
+    rest = [c for c in unique if c not in PINNED_COLUMN_IDS]
+    return ["id", *(["wbs"] if has_wbs else []), "name", *rest]
 
 
 def default_visible_columns() -> List[str]:
-    return [cid for cid, _, vis in ALL_COLUMNS if vis]
+    return normalize_visible_columns([cid for cid, _, vis in ALL_COLUMNS if vis])
 
 
 def duration_unit_suffix(unit: str) -> str:
@@ -140,6 +157,36 @@ class RibbonConfig:
     tabs: List[RibbonTabConfig] = field(default_factory=list)
 
 
+DEFAULT_RESOURCE_COL_ORDER: List[str] = ["type", "maxUnits", "standardRate", "group"]
+DEFAULT_USAGE_LEFT_COL_ORDER: List[str] = ["details", "work", "info"]
+
+
+def normalize_resource_col_order(order: List[str]) -> List[str]:
+    seen = set()
+    cleaned: List[str] = []
+    for cid in order:
+        if cid in DEFAULT_RESOURCE_COL_ORDER and cid not in seen:
+            seen.add(cid)
+            cleaned.append(cid)
+    for cid in DEFAULT_RESOURCE_COL_ORDER:
+        if cid not in seen:
+            cleaned.append(cid)
+    return cleaned
+
+
+def normalize_usage_left_col_order(order: List[str]) -> List[str]:
+    seen = set()
+    cleaned: List[str] = []
+    for cid in order:
+        if cid in DEFAULT_USAGE_LEFT_COL_ORDER and cid not in seen:
+            seen.add(cid)
+            cleaned.append(cid)
+    for cid in DEFAULT_USAGE_LEFT_COL_ORDER:
+        if cid not in seen:
+            cleaned.append(cid)
+    return cleaned
+
+
 @dataclass
 class AppConfig:
     theme: str = "colorful"  # "light" | "dark" | "colorful"
@@ -160,12 +207,16 @@ class AppConfig:
     )
     usage_left_col_widths: List[int] = field(default_factory=lambda: [220, 72, 128])
     usage_left_col_widths_5: List[int] = field(default_factory=lambda: [74, 210, 82, 72, 128])
+    usage_left_col_order: List[str] = field(default_factory=lambda: list(DEFAULT_USAGE_LEFT_COL_ORDER))
     usage_detail_rows: List[str] = field(
         default_factory=lambda: ["work", "actual_work", "remaining_work"]
     )
     table_hidden_columns: Dict[str, List[str]] = field(default_factory=dict)
+    resource_col_order: List[str] = field(default_factory=lambda: list(DEFAULT_RESOURCE_COL_ORDER))
+    task_col_widths: Dict[str, int] = field(default_factory=dict)
+    resource_col_widths: Dict[str, int] = field(default_factory=dict)
     autosave_enabled: bool = True
-    autosave_interval_minutes: int = 2
+    autosave_interval_minutes: int = 1
     autosave_keep_backups: int = 5
 
 
@@ -501,7 +552,7 @@ def _file_settings_from_dict(data: dict) -> FileSettingsConfig:
     )
     return FileSettingsConfig(
         duration_unit=str(data.get("duration_unit", defaults.duration_unit)),
-        visible_columns=cols or defaults.visible_columns,
+        visible_columns=normalize_visible_columns(cols or defaults.visible_columns),
         bar_colors=colors,
         bar_radius=max(0, min(12, int(data.get("bar_radius", defaults.bar_radius)))),
         bar_height=max(12, min(28, int(data.get("bar_height", defaults.bar_height)))),
@@ -577,7 +628,38 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         if isinstance(raw_hidden, dict):
             for k, vals in raw_hidden.items():
                 if k in ("resources", "wbs", "resource_usage", "task_usage") and isinstance(vals, list):
-                    table_hidden[k] = [str(v) for v in vals]
+                    cleaned = [str(v) for v in vals]
+                    if k in ("resource_usage", "task_usage"):
+                        cleaned = [v for v in cleaned if v not in ("id", "name")]
+                    table_hidden[k] = cleaned
+        raw_res_order = raw.get("resource_col_order")
+        res_order = (
+            normalize_resource_col_order([str(v) for v in raw_res_order])
+            if isinstance(raw_res_order, list)
+            else list(DEFAULT_RESOURCE_COL_ORDER)
+        )
+        raw_usage_order = raw.get("usage_left_col_order")
+        usage_order = (
+            normalize_usage_left_col_order([str(v) for v in raw_usage_order])
+            if isinstance(raw_usage_order, list)
+            else list(DEFAULT_USAGE_LEFT_COL_ORDER)
+        )
+        raw_task_w = raw.get("task_col_widths")
+        task_widths: Dict[str, int] = {}
+        if isinstance(raw_task_w, dict):
+            for k, v in raw_task_w.items():
+                try:
+                    task_widths[str(k)] = max(36, min(600, int(v)))
+                except (ValueError, TypeError):
+                    pass
+        raw_res_w = raw.get("resource_col_widths")
+        res_widths: Dict[str, int] = {}
+        if isinstance(raw_res_w, dict):
+            for k, v in raw_res_w.items():
+                try:
+                    res_widths[str(k)] = max(44, min(600, int(v)))
+                except (ValueError, TypeError):
+                    pass
         return AppConfig(
             theme=raw.get("theme", "light"),
             accent_color=raw.get("accent_color", "#0F6CBD"),
@@ -591,10 +673,14 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             usage_date_formats=usage_fmts,
             usage_left_col_widths=usage_widths,
             usage_left_col_widths_5=usage_widths_5,
+            usage_left_col_order=usage_order,
             usage_detail_rows=usage_detail_rows,
             table_hidden_columns=table_hidden,
+            resource_col_order=res_order,
+            task_col_widths=task_widths,
+            resource_col_widths=res_widths,
             autosave_enabled=bool(raw.get("autosave_enabled", True)),
-            autosave_interval_minutes=max(1, min(60, int(raw.get("autosave_interval_minutes", 2)))),
+            autosave_interval_minutes=max(1, min(60, int(raw.get("autosave_interval_minutes", 1)))),
             autosave_keep_backups=max(1, min(30, int(raw.get("autosave_keep_backups", 5)))),
         )
     except (OSError, ValueError, KeyError, TypeError):

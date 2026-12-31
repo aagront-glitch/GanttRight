@@ -33,7 +33,14 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.models import Project
-from ..io.config_store import ALL_COLUMNS, AppConfig, FileSettingsConfig
+from ..io.config_store import (
+    ALL_COLUMNS,
+    ALWAYS_VISIBLE_COLUMN_IDS,
+    PINNED_COLUMN_IDS,
+    AppConfig,
+    FileSettingsConfig,
+    normalize_visible_columns,
+)
 from .themes import get_palette
 
 BAR_COLOR_FIELDS: List[tuple[str, str, str]] = [
@@ -340,39 +347,75 @@ class FileSettingsDialog(QDialog):
         form.addRow("Row Height (px):", self.row_height_spin)
         layout.addLayout(form)
 
-        layout.addWidget(QLabel("Visible Task Table Columns (check to show, use arrows to reorder):"))
+        layout.addWidget(
+            QLabel(
+                "Visible Task Table Columns (ID, WBS [toggleable], and Task Name stay fixed at the front; reorder all other columns):"
+            )
+        )
         row_box = QHBoxLayout()
         self.col_list = QListWidget()
-        label_map = {cid: label for cid, label, _ in ALL_COLUMNS}
-        ordered = list(self.settings.visible_columns) + [cid for cid, _, _ in ALL_COLUMNS if cid not in self.settings.visible_columns]
-        for cid in ordered:
-            item = QListWidgetItem(label_map[cid])
-            item.setData(Qt.ItemDataRole.UserRole, cid)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if cid in self.settings.visible_columns else Qt.CheckState.Unchecked)
-            self.col_list.addItem(item)
+        self._populate_column_list(self.settings.visible_columns)
+        self.col_list.currentRowChanged.connect(self._sync_col_move_buttons)
         row_box.addWidget(self.col_list, 1)
 
         btn_col = QVBoxLayout()
-        up_btn = QPushButton("Move Up")
-        dn_btn = QPushButton("Move Down")
-        up_btn.clicked.connect(lambda: self._move_col(-1))
-        dn_btn.clicked.connect(lambda: self._move_col(1))
-        btn_col.addWidget(up_btn)
-        btn_col.addWidget(dn_btn)
+        self.col_up_btn = QPushButton("Move Up")
+        self.col_dn_btn = QPushButton("Move Down")
+        self.col_up_btn.clicked.connect(lambda: self._move_col(-1))
+        self.col_dn_btn.clicked.connect(lambda: self._move_col(1))
+        btn_col.addWidget(self.col_up_btn)
+        btn_col.addWidget(self.col_dn_btn)
         btn_col.addStretch()
         row_box.addLayout(btn_col)
         layout.addLayout(row_box, 1)
+        self._sync_col_move_buttons(self.col_list.currentRow())
         return w
 
+    def _populate_column_list(self, visible_cols: List[str]) -> None:
+        self.col_list.clear()
+        label_map = {cid: label for cid, label, _ in ALL_COLUMNS}
+        normalized = normalize_visible_columns(visible_cols)
+        ordered = (
+            list(PINNED_COLUMN_IDS)
+            + [c for c in normalized if c not in PINNED_COLUMN_IDS]
+            + [cid for cid, _, _ in ALL_COLUMNS if cid not in PINNED_COLUMN_IDS and cid not in normalized]
+        )
+        for cid in ordered:
+            base_label = label_map[cid]
+            if cid in ALWAYS_VISIBLE_COLUMN_IDS:
+                text = f"{base_label}  (Fixed · Always shown)"
+            elif cid == "wbs":
+                text = f"{base_label}  (Fixed position)"
+            else:
+                text = base_label
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, cid)
+            flags = item.flags()
+            if cid in ALWAYS_VISIBLE_COLUMN_IDS:
+                flags = (flags & ~Qt.ItemFlag.ItemIsUserCheckable)
+                item.setFlags(flags)
+                item.setCheckState(Qt.CheckState.Checked)
+            else:
+                item.setFlags(flags | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if cid in normalized else Qt.CheckState.Unchecked)
+            self.col_list.addItem(item)
+
+    def _sync_col_move_buttons(self, row: int) -> None:
+        pinned_count = len(PINNED_COLUMN_IDS)
+        can_move = row >= pinned_count
+        self.col_up_btn.setEnabled(can_move and row > pinned_count)
+        self.col_dn_btn.setEnabled(can_move and row < self.col_list.count() - 1)
+
     def _move_col(self, delta: int) -> None:
+        pinned_count = len(PINNED_COLUMN_IDS)
         row = self.col_list.currentRow()
         target = row + delta
-        if row < 0 or not (0 <= target < self.col_list.count()):
+        if row < pinned_count or not (pinned_count <= target < self.col_list.count()):
             return
         item = self.col_list.takeItem(row)
         self.col_list.insertItem(target, item)
         self.col_list.setCurrentRow(target)
+        self._sync_col_move_buttons(target)
 
     def _build_working_time_tab(self) -> QWidget:
         w = QWidget()
@@ -622,13 +665,8 @@ class FileSettingsDialog(QDialog):
             chk.setChecked(idx in self.settings.working_weekdays)
         for attr, chk in self.toggle_widgets.items():
             chk.setChecked(bool(getattr(self.settings, attr)))
-        self.col_list.clear()
-        for cid, label, vis in ALL_COLUMNS:
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, cid)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if vis else Qt.CheckState.Unchecked)
-            self.col_list.addItem(item)
+        self._populate_column_list([cid for cid, _, vis in ALL_COLUMNS if vis])
+        self._sync_col_move_buttons(self.col_list.currentRow())
         self._sync_preview()
 
     def _apply_and_accept(self) -> None:
@@ -644,9 +682,10 @@ class FileSettingsDialog(QDialog):
         selected_cols: List[str] = []
         for i in range(self.col_list.count()):
             item = self.col_list.item(i)
-            if item.checkState() == Qt.CheckState.Checked:
-                selected_cols.append(str(item.data(Qt.ItemDataRole.UserRole)))
-        self.settings.visible_columns = selected_cols or ["name", "duration"]
+            cid = str(item.data(Qt.ItemDataRole.UserRole))
+            if cid in ALWAYS_VISIBLE_COLUMN_IDS or item.checkState() == Qt.CheckState.Checked:
+                selected_cols.append(cid)
+        self.settings.visible_columns = normalize_visible_columns(selected_cols)
 
         self.settings.hours_per_day = float(self.hpd_spin.value())
         self.settings.days_per_week = int(self.dpw_spin.value())

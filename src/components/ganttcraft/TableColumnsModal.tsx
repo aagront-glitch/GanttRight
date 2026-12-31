@@ -15,6 +15,7 @@ interface TableColumnsModalProps {
   hiddenColumnIds: string[];
   tokens: ThemeTokens;
   onApply: (hiddenColumnIds: string[]) => void;
+  onResetDefaults?: () => void;
   onClose: () => void;
 }
 
@@ -25,6 +26,7 @@ export function TableColumnsModal({
   hiddenColumnIds,
   tokens,
   onApply,
+  onResetDefaults,
   onClose,
 }: TableColumnsModalProps) {
   const [hiddenSet, setHiddenSet] = useState<Set<string>>(() => new Set(hiddenColumnIds));
@@ -136,29 +138,47 @@ export function TableColumnsModal({
         </div>
 
         <div
-          className="px-4 py-3 border-t flex items-center justify-end gap-2"
+          className="px-4 py-3 border-t flex items-center justify-between gap-2"
           style={{ background: tokens.surfaceAlt, borderColor: tokens.border }}
         >
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3.5 py-1.5 text-xs rounded border cursor-pointer hover:opacity-85"
-            style={{
-              background: tokens.surface,
-              borderColor: tokens.border,
-              color: tokens.text,
-            }}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => onApply(Array.from(hiddenSet))}
-            className="px-3.5 py-1.5 text-xs font-semibold rounded text-white cursor-pointer hover:opacity-90"
-            style={{ background: tokens.accent }}
-          >
-            Apply Columns
-          </button>
+          <div>
+            {onResetDefaults && (
+              <button
+                type="button"
+                onClick={onResetDefaults}
+                className="px-3 py-1.5 text-xs rounded border cursor-pointer hover:opacity-85"
+                style={{
+                  background: tokens.surface,
+                  borderColor: tokens.border,
+                  color: tokens.text,
+                }}
+              >
+                Reset Columns to Default
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-1.5 text-xs rounded border cursor-pointer hover:opacity-85"
+              style={{
+                background: tokens.surface,
+                borderColor: tokens.border,
+                color: tokens.text,
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => onApply(Array.from(hiddenSet))}
+              className="px-3.5 py-1.5 text-xs font-semibold rounded text-white cursor-pointer hover:opacity-90"
+              style={{ background: tokens.accent }}
+            >
+              Apply Columns
+            </button>
+          </div>
         </div>
       </div>
     </div>

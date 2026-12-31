@@ -74,12 +74,16 @@ class TimePhasedUsageWidget(QWidget):
     timescale_changed = pyqtSignal(str)
     date_format_changed = pyqtSignal(str)
     left_col_widths_changed = pyqtSignal(list)
+    left_col_order_changed = pyqtSignal(list)
     detail_rows_changed = pyqtSignal(list)
     bucket_work_edited = pyqtSignal(int, list, str, float)  # (asn_id, iso_dates, field, new_hours)
 
     HEADER_HEIGHT = 42
     ROW_HEIGHT = 24
     DEFAULT_LEFT_WIDTHS = [74, 210, 82, 72, 128]
+    DEFAULT_OPTIONAL_ORDER = ["details", "work", "info"]
+    _OPT_COL_TO_LOGICAL = {"details": 2, "work": 3, "info": 4}
+    _LOGICAL_TO_OPT_COL = {2: "details", 3: "work", 4: "info"}
 
     _SCALE_ORDER = [TimeScale.MONTH, TimeScale.WEEK, TimeScale.DAY]
 
@@ -91,6 +95,7 @@ class TimePhasedUsageWidget(QWidget):
         initial_timescale: str = "day",
         initial_date_formats: Optional[Dict[str, str]] = None,
         initial_left_widths: Optional[List[int]] = None,
+        initial_left_col_order: Optional[List[str]] = None,
         initial_detail_rows: Optional[List[str]] = None,
     ) -> None:
         super().__init__()
@@ -124,8 +129,10 @@ class TimePhasedUsageWidget(QWidget):
         self._expanded_ids: Set[int] = set()
         self._initialized_expansion = False
         self._syncing_scroll = False
+        self._left_col_order: List[str] = self._normalize_opt_order(initial_left_col_order)
         self._suppress_tree_signals = False
         self._suppress_header_resize = False
+        self._suppress_header_move = False
         self._suppress_cell_changed = False
         self._grid_data: Optional[TimePhasedGrid] = None
         self._row_refs: List[Tuple[str, object, str]] = []  # (kind, obj, metric)
@@ -292,11 +299,14 @@ class TimePhasedUsageWidget(QWidget):
         hdr = self.tree.header()
         hdr.setFixedHeight(self.HEADER_HEIGHT)
         hdr.setStretchLastSection(False)
+        hdr.setSectionsMovable(True)
         hdr.setMinimumSectionSize(44)
         for c in range(5):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
         self._apply_left_col_widths()
+        self._apply_left_col_order()
         hdr.sectionResized.connect(self._on_left_col_resized)
+        hdr.sectionMoved.connect(self._on_left_col_moved)
         self.tree.itemExpanded.connect(self._on_item_expanded)
         self.tree.itemCollapsed.connect(self._on_item_collapsed)
         self.tree.itemClicked.connect(self._on_tree_item_clicked)
@@ -371,10 +381,66 @@ class TimePhasedUsageWidget(QWidget):
         self._left_col_widths = cleaned
         self._apply_left_col_widths()
 
+    def _normalize_opt_order(self, order: Optional[List[str]]) -> List[str]:
+        seen = set()
+        out: List[str] = []
+        for cid in (order or self.DEFAULT_OPTIONAL_ORDER):
+            if cid in self.DEFAULT_OPTIONAL_ORDER and cid not in seen:
+                seen.add(cid)
+                out.append(cid)
+        for cid in self.DEFAULT_OPTIONAL_ORDER:
+            if cid not in seen:
+                out.append(cid)
+        return out
+
+    def _apply_left_col_order(self) -> None:
+        hdr = self.tree.header()
+        self._suppress_header_move = True
+        try:
+            desired_logical = [0, 1] + [self._OPT_COL_TO_LOGICAL[cid] for cid in self._left_col_order]
+            for visual_target, logical in enumerate(desired_logical):
+                cur_v = hdr.visualIndex(logical)
+                if cur_v != visual_target:
+                    hdr.moveSection(cur_v, visual_target)
+        finally:
+            self._suppress_header_move = False
+
+    def set_left_col_order(self, order: List[str]) -> None:
+        cleaned = self._normalize_opt_order(order)
+        if cleaned == self._left_col_order:
+            return
+        self._left_col_order = cleaned
+        self._apply_left_col_order()
+
+    def _on_left_col_moved(self, _logical: int, _old_v: int, _new_v: int) -> None:
+        if self._suppress_header_move:
+            return
+        hdr = self.tree.header()
+        # Keep ID (0) and Name (1) strictly pinned at visual indices 0 and 1
+        self._suppress_header_move = True
+        try:
+            for pinned in (0, 1):
+                cur_v = hdr.visualIndex(pinned)
+                if cur_v != pinned:
+                    hdr.moveSection(cur_v, pinned)
+            next_opt: List[str] = []
+            for v in range(2, 5):
+                logical = hdr.logicalIndex(v)
+                cid = self._LOGICAL_TO_OPT_COL.get(logical)
+                if cid:
+                    next_opt.append(cid)
+        finally:
+            self._suppress_header_move = False
+        cleaned = self._normalize_opt_order(next_opt)
+        if cleaned != self._left_col_order:
+            self._left_col_order = cleaned
+            self.left_col_order_changed.emit(list(self._left_col_order))
+
     def set_hidden_left_columns(self, hidden_ids: List[str]) -> None:
-        """Show or hide optional left-side table columns (ID, Details, Total, Info)."""
+        """Show or hide optional left-side table columns (Details, Total, Info); ID and Name stay fixed."""
         hidden = set(hidden_ids)
-        self.tree.setColumnHidden(0, "id" in hidden)
+        self.tree.setColumnHidden(0, False)
+        self.tree.setColumnHidden(1, False)
         self.tree.setColumnHidden(2, "details" in hidden)
         self.tree.setColumnHidden(3, "work" in hidden)
         self.tree.setColumnHidden(4, "info" in hidden)

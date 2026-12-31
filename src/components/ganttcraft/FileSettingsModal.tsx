@@ -2,7 +2,10 @@ import { useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   ALL_COLUMNS,
+  ALWAYS_VISIBLE_COLUMN_IDS,
   createDefaultFileSettings,
+  normalizeVisibleColumns,
+  PINNED_COLUMN_IDS,
   resolveTableFontCss,
   TABLE_FONT_OPTIONS,
   type BarColorSettings,
@@ -90,27 +93,52 @@ export function FileSettingsModal({
     });
   };
 
+  const [dragColId, setDragColId] = useState<TaskColumnId | null>(null);
+  const [dragOverColId, setDragOverColId] = useState<TaskColumnId | null>(null);
+
   const toggleColumn = (id: TaskColumnId) => {
+    if (ALWAYS_VISIBLE_COLUMN_IDS.includes(id)) return;
     setDraft((prev) => {
-      const exists = prev.visibleColumns.includes(id);
-      if (exists && prev.visibleColumns.length <= 1) return prev;
+      const normalized = normalizeVisibleColumns(prev.visibleColumns);
+      const exists = normalized.includes(id);
+      const next = exists
+        ? normalized.filter((c) => c !== id)
+        : [...normalized, id];
       return {
         ...prev,
-        visibleColumns: exists
-          ? prev.visibleColumns.filter((c) => c !== id)
-          : [...prev.visibleColumns, id],
+        visibleColumns: normalizeVisibleColumns(next),
       };
     });
   };
 
   const moveColumn = (id: TaskColumnId, delta: number) => {
+    if (PINNED_COLUMN_IDS.includes(id)) return;
     setDraft((prev) => {
-      const idx = prev.visibleColumns.indexOf(id);
+      const normalized = normalizeVisibleColumns(prev.visibleColumns);
+      const pinned = normalized.filter((c) => PINNED_COLUMN_IDS.includes(c));
+      const movable = normalized.filter((c) => !PINNED_COLUMN_IDS.includes(c));
+      const idx = movable.indexOf(id);
       const target = idx + delta;
-      if (idx < 0 || target < 0 || target >= prev.visibleColumns.length) return prev;
-      const next = [...prev.visibleColumns];
-      [next[idx], next[target]] = [next[target], next[idx]];
-      return { ...prev, visibleColumns: next };
+      if (idx < 0 || target < 0 || target >= movable.length) return prev;
+      [movable[idx], movable[target]] = [movable[target], movable[idx]];
+      return { ...prev, visibleColumns: normalizeVisibleColumns([...pinned, ...movable]) };
+    });
+  };
+
+  const dropColumnBefore = (sourceId: TaskColumnId, targetId: TaskColumnId) => {
+    if (sourceId === targetId || PINNED_COLUMN_IDS.includes(sourceId) || PINNED_COLUMN_IDS.includes(targetId)) {
+      return;
+    }
+    setDraft((prev) => {
+      const normalized = normalizeVisibleColumns(prev.visibleColumns);
+      const pinned = normalized.filter((c) => PINNED_COLUMN_IDS.includes(c));
+      const movable = normalized.filter((c) => !PINNED_COLUMN_IDS.includes(c));
+      const fromIdx = movable.indexOf(sourceId);
+      const toIdx = movable.indexOf(targetId);
+      if (fromIdx < 0 || toIdx < 0) return prev;
+      const [item] = movable.splice(fromIdx, 1);
+      movable.splice(toIdx, 0, item);
+      return { ...prev, visibleColumns: normalizeVisibleColumns([...pinned, ...movable]) };
     });
   };
 
@@ -139,18 +167,27 @@ export function FileSettingsModal({
     setNewHoliday('');
   };
 
-  // Ordered display list: visible columns first in order, then hidden ones
-  const hiddenColumns = ALL_COLUMNS.filter((c) => !draft.visibleColumns.includes(c.id));
-  const orderedColumns = [
-    ...draft.visibleColumns
-      .map((id) => ALL_COLUMNS.find((c) => c.id === id))
-      .filter((c): c is NonNullable<typeof c> => Boolean(c)),
-    ...hiddenColumns,
-  ];
+  // Ordered display list: pinned ID/WBS/Task Name first (fixed), then visible adjustable columns in order, then hidden adjustable ones
+  const normalizedCols = normalizeVisibleColumns(draft.visibleColumns);
+  const pinnedDisplay = PINNED_COLUMN_IDS.map((id) => ALL_COLUMNS.find((c) => c.id === id)).filter(
+    (c): c is NonNullable<typeof c> => Boolean(c)
+  );
+  const visibleMovable = normalizedCols
+    .filter((id) => !PINNED_COLUMN_IDS.includes(id))
+    .map((id) => ALL_COLUMNS.find((c) => c.id === id))
+    .filter((c): c is NonNullable<typeof c> => Boolean(c));
+  const hiddenMovable = ALL_COLUMNS.filter(
+    (c) => !PINNED_COLUMN_IDS.includes(c.id) && !normalizedCols.includes(c.id)
+  );
+  const orderedColumns = [...pinnedDisplay, ...visibleMovable, ...hiddenMovable];
+  const movableIds = normalizedCols.filter((id) => !PINNED_COLUMN_IDS.includes(id));
 
   const handleSave = () => {
     onApply({
-      fileSettings: draft,
+      fileSettings: {
+        ...draft,
+        visibleColumns: normalizeVisibleColumns(draft.visibleColumns),
+      },
       projectPatch: {
         startDate,
         statusDateDay: Math.max(0, Number(statusDay) || 0),
@@ -489,31 +526,84 @@ export function FileSettingsModal({
 
                 <div className="space-y-2">
                   <div className="text-xs font-semibold">Show, Hide &amp; Reorder Columns</div>
+                  <div className="text-[11px]" style={{ color: tokens.muted }}>
+                    ID, WBS (toggleable), and Task Name stay fixed at the front. Drag rows or use arrows to reorder all other columns.
+                  </div>
                   <div className="border rounded-md divide-y" style={{ borderColor: tokens.border }}>
                     {orderedColumns.map((col) => {
-                      const visible = draft.visibleColumns.includes(col.id);
-                      const vIdx = draft.visibleColumns.indexOf(col.id);
+                      const isPinned = PINNED_COLUMN_IDS.includes(col.id);
+                      const isLockedVisible = ALWAYS_VISIBLE_COLUMN_IDS.includes(col.id);
+                      const visible = isLockedVisible || normalizedCols.includes(col.id);
+                      const mIdx = movableIds.indexOf(col.id);
+                      const canReorder = !isPinned && visible;
                       return (
                         <div
                           key={col.id}
-                          className="px-4 py-2 flex items-center justify-between text-xs"
-                          style={{ borderColor: tokens.border }}
+                          draggable={canReorder}
+                          onDragStart={() => {
+                            if (canReorder) setDragColId(col.id);
+                          }}
+                          onDragOver={(e) => {
+                            if (canReorder && dragColId && dragColId !== col.id) {
+                              e.preventDefault();
+                              setDragOverColId(col.id);
+                            }
+                          }}
+                          onDragLeave={() => {
+                            if (dragOverColId === col.id) setDragOverColId(null);
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            if (dragColId && canReorder) {
+                              dropColumnBefore(dragColId, col.id);
+                            }
+                            setDragColId(null);
+                            setDragOverColId(null);
+                          }}
+                          onDragEnd={() => {
+                            setDragColId(null);
+                            setDragOverColId(null);
+                          }}
+                          className={`px-4 py-2 flex items-center justify-between text-xs ${
+                            canReorder ? 'cursor-grab active:cursor-grabbing' : ''
+                          }`}
+                          style={{
+                            borderColor: tokens.border,
+                            borderTop: dragOverColId === col.id ? `2px solid ${tokens.accent}` : undefined,
+                            background: isPinned ? tokens.surfaceAlt : undefined,
+                          }}
                         >
-                          <label className="flex items-center gap-2.5 cursor-pointer">
+                          <label
+                            className={`flex items-center gap-2.5 ${
+                              isLockedVisible ? 'cursor-not-allowed' : 'cursor-pointer'
+                            }`}
+                          >
                             <input
                               type="checkbox"
                               checked={visible}
+                              disabled={isLockedVisible}
                               onChange={() => toggleColumn(col.id)}
                             />
-                            <span className={visible ? 'font-medium' : ''} style={{ opacity: visible ? 1 : 0.6 }}>
+                            <span
+                              className={visible ? 'font-medium' : ''}
+                              style={{ opacity: visible ? 1 : 0.6 }}
+                            >
                               {col.label}
                             </span>
+                            {isPinned && (
+                              <span
+                                className="text-[10px] px-1.5 py-0.5 rounded border font-normal"
+                                style={{ borderColor: tokens.border, color: tokens.muted }}
+                              >
+                                {isLockedVisible ? 'Fixed · Always shown' : 'Fixed position'}
+                              </span>
+                            )}
                           </label>
-                          {visible && (
+                          {canReorder && (
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                disabled={vIdx <= 0}
+                                disabled={mIdx <= 0}
                                 onClick={() => moveColumn(col.id, -1)}
                                 className="p-1 rounded border disabled:opacity-30 cursor-pointer"
                                 style={{ borderColor: tokens.border }}
@@ -523,7 +613,7 @@ export function FileSettingsModal({
                               </button>
                               <button
                                 type="button"
-                                disabled={vIdx >= draft.visibleColumns.length - 1}
+                                disabled={mIdx >= movableIds.length - 1}
                                 onClick={() => moveColumn(col.id, 1)}
                                 className="p-1 rounded border disabled:opacity-30 cursor-pointer"
                                 style={{ borderColor: tokens.border }}

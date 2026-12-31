@@ -142,10 +142,29 @@ export const ALL_COLUMNS: ColumnDefinition[] = [
   { id: 'constraint', label: 'Constraint', defaultVisible: false, width: 78, align: 'left' },
 ];
 
+export const PINNED_COLUMN_IDS: TaskColumnId[] = ['id', 'wbs', 'name'];
+export const ALWAYS_VISIBLE_COLUMN_IDS: TaskColumnId[] = ['id', 'name'];
+
+/** Keeps ID, optional WBS, and Task Name fixed at the front while preserving custom order for all other columns. */
+export function normalizeVisibleColumns(cols: TaskColumnId[]): TaskColumnId[] {
+  const valid = new Set(ALL_COLUMNS.map((c) => c.id));
+  const seen = new Set<TaskColumnId>();
+  const unique: TaskColumnId[] = [];
+  for (const id of cols) {
+    if (valid.has(id) && !seen.has(id)) {
+      seen.add(id);
+      unique.push(id);
+    }
+  }
+  const hasWbs = unique.includes('wbs');
+  const rest = unique.filter((id) => !PINNED_COLUMN_IDS.includes(id));
+  return ['id', ...(hasWbs ? (['wbs'] as TaskColumnId[]) : []), 'name', ...rest];
+}
+
 export function createDefaultFileSettings(): FileSettings {
   return {
     durationUnit: 'days',
-    visibleColumns: ALL_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.id),
+    visibleColumns: normalizeVisibleColumns(ALL_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.id)),
     barColors: {},
     barRadius: 7,
     barHeight: 19,
@@ -391,6 +410,8 @@ export interface AppSettings {
   usageLeftColWidths?: [number, number, number];
   usageDetailRows?: UsageDetailField[];
   usageLeftColWidths5?: [number, number, number, number, number];
+  usageLeftColOrder?: Array<'details' | 'work' | 'info'>;
+  resourceColOrder?: string[];
   tableHiddenColumns?: Partial<Record<'resources' | 'wbs' | 'resource_usage' | 'task_usage', string[]>>;
   autoSaveEnabled?: boolean;
   autoSaveIntervalMinutes?: number;

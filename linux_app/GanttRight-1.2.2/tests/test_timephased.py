@@ -285,8 +285,8 @@ class TestTimePhasedGrid(unittest.TestCase):
                 table_hidden_columns={
                     "resources": ["group"],
                     "wbs": ["work", "critical"],
-                    "resource_usage": ["info"],
-                    "task_usage": ["work"],
+                    "resource_usage": ["id", "name", "info"],
+                    "task_usage": ["id", "work"],
                 }
             )
             save_config(cfg, cfg_path)
@@ -314,6 +314,21 @@ class TestTimePhasedGrid(unittest.TestCase):
         main_src = (root / "ganttcraft" / "ui" / "main_window.py").read_text(encoding="utf-8")
         self.assertIn("self.ribbon.set_table_columns_enabled(idx in (0, 2, 3, 5, 6))", main_src)
         self.assertIn("def open_table_columns", main_src)
+        self.assertEqual(main_src.count('("id", "ID", True)'), 2)
+        usage_src = (root / "ganttcraft" / "ui" / "usage_grid_widget.py").read_text(encoding="utf-8")
+        self.assertIn("hdr.setSectionsMovable(True)", usage_src)
+        self.assertIn("for pinned in (0, 1):", usage_src)
+        self.assertIn("self.tree.setColumnHidden(0, False)", usage_src)
+        self.assertIn("self.tree.setColumnHidden(1, False)", usage_src)
+        self.assertIn("def _on_left_col_moved(", usage_src)
+        web_root = root.parent.parent / "src"
+        if web_root.is_dir():
+            app_src = (web_root / "App.tsx").read_text(encoding="utf-8")
+            self.assertEqual(app_src.count("{ id: 'id', label: 'ID', locked: true }"), 2)
+            self.assertIn("onResetDefaults=", app_src)
+            usage_web_src = (web_root / "components" / "ganttcraft" / "UsageGridView.tsx").read_text(encoding="utf-8")
+            self.assertNotIn("showIdCol", usage_web_src)
+            self.assertIn("dropOptionalCol", usage_web_src)
 
     def test_ids_actual_remaining_editing_effort_driven_and_task_dialog(self) -> None:
         import tempfile
@@ -454,6 +469,44 @@ class TestTimePhasedGrid(unittest.TestCase):
             "with self.commands.group(",
         ):
             self.assertIn(wire, main_src)
+
+        # Verify edge-resize command group behaves as a single Ctrl+Z undo step & updates CPM
+        from datetime import datetime
+        from ganttcraft.core.commands import CommandStack, EditTaskFieldCommand
+        from ganttcraft.core.models import ConstraintType, Dependency, LinkType, Project, Task
+        from ganttcraft.core.scheduler import Scheduler
+
+        proj = Project(title="Resize Test", start_date=datetime(2026, 1, 5, 9, 0))
+        t1 = Task(id=1, name="Build", duration_minutes=480)
+        t2 = Task(
+            id=2,
+            name="Verify",
+            duration_minutes=480,
+            dependencies=[Dependency(predecessor_id=1, link_type=LinkType.FS)],
+        )
+        proj.tasks = [t1, t2]
+        Scheduler(proj).schedule()
+        orig_t1_start = t1.early_start
+        orig_t2_finish = t2.early_finish
+
+        stack = CommandStack()
+        new_start = datetime(2026, 1, 6, 9, 0)
+        with stack.group("Resize Task Start", proj):
+            stack.push(EditTaskFieldCommand(1, "constraint_type", ConstraintType.SNET), proj)
+            stack.push(EditTaskFieldCommand(1, "constraint_date", new_start), proj)
+            stack.push(EditTaskFieldCommand(1, "duration_minutes", 960), proj)
+        Scheduler(proj).schedule()
+        self.assertEqual(len(stack.undo_history), 1)
+        self.assertEqual(t1.early_start, new_start)
+        self.assertEqual(t1.duration_minutes, 960)
+        self.assertGreater(t2.early_finish, orig_t2_finish)
+
+        stack.undo(proj)
+        Scheduler(proj).schedule()
+        self.assertEqual(t1.early_start, orig_t1_start)
+        self.assertEqual(t1.duration_minutes, 480)
+        self.assertEqual(t1.constraint_type, ConstraintType.ASAP)
+        self.assertEqual(t2.early_finish, orig_t2_finish)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ class TableColumnsDialog(QDialog):
         self.setWindowTitle(title)
         self.setMinimumWidth(360)
         self._locked_ids: Set[str] = {cid for cid, _, locked in columns if locked}
+        self.reset_requested: bool = False
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
@@ -68,6 +69,11 @@ class TableColumnsDialog(QDialog):
             self.list_widget.addItem(item)
         root.addWidget(self.list_widget, 1)
 
+        footer = QHBoxLayout()
+        reset_btn = QPushButton("Reset Columns to Default")
+        reset_btn.clicked.connect(self._on_reset_defaults)
+        footer.addWidget(reset_btn)
+        footer.addStretch(1)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -76,7 +82,13 @@ class TableColumnsDialog(QDialog):
             ok_btn.setText("Apply Columns")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+        footer.addWidget(buttons)
+        root.addLayout(footer)
+
+    def _on_reset_defaults(self) -> None:
+        self.reset_requested = True
+        self._show_all()
+        self.accept()
 
     def _show_all(self) -> None:
         for i in range(self.list_widget.count()):

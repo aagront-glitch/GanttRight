@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Printer } from 'lucide-react';
 import {
   fmtShortDate,
@@ -23,12 +24,16 @@ interface OtherViewsProps {
   usageTimescale: UsageTimeScale;
   usageDateFormats: Record<UsageTimeScale, string>;
   usageLeftColWidths: [number, number, number, number, number];
+  usageLeftColOrder?: Array<'details' | 'work' | 'info'>;
+  resourceColOrder?: string[];
   usageDetailRows: UsageDetailField[];
   tableHiddenColumns?: Partial<Record<'resources' | 'wbs' | 'resource_usage' | 'task_usage', string[]>>;
   usageExpandSignal?: { kind: 'expand' | 'collapse'; seq: number } | null;
   onUsageTimescaleChange: (scale: UsageTimeScale) => void;
   onUsageDateFormatChange: (scale: UsageTimeScale, fmt: string) => void;
   onUsageLeftColWidthsChange: (widths: [number, number, number, number, number]) => void;
+  onUsageLeftColOrderChange?: (order: Array<'details' | 'work' | 'info'>) => void;
+  onResourceColOrderChange?: (order: string[]) => void;
   onUsageDetailRowsChange: (rows: UsageDetailField[]) => void;
   onEditUsageBucketWork: (
     assignmentId: number,
@@ -54,12 +59,16 @@ export function OtherViews({
   usageTimescale,
   usageDateFormats,
   usageLeftColWidths,
+  usageLeftColOrder,
+  resourceColOrder,
   usageDetailRows,
   tableHiddenColumns,
   usageExpandSignal,
   onUsageTimescaleChange,
   onUsageDateFormatChange,
   onUsageLeftColWidthsChange,
+  onUsageLeftColOrderChange,
+  onResourceColOrderChange,
   onUsageDetailRowsChange,
   onEditUsageBucketWork,
   onEditResource,
@@ -69,6 +78,17 @@ export function OtherViews({
   onOpenTaskDetails,
   onNotify,
 }: OtherViewsProps) {
+  const defaultResCols = ['initials', 'type', 'maxUnits', 'standardRate', 'group', 'action'];
+  const [localResColOrder, setLocalResColOrder] = useState<string[]>(defaultResCols);
+  const resColOrder = resourceColOrder && resourceColOrder.length > 0 ? resourceColOrder : localResColOrder;
+  const setResColOrder = (updater: (prev: string[]) => string[]) => {
+    const next = updater(resColOrder);
+    if (onResourceColOrderChange) onResourceColOrderChange(next);
+    else setLocalResColOrder(next);
+  };
+  const [dragResCol, setDragResCol] = useState<string | null>(null);
+  const [dragOverResCol, setDragOverResCol] = useState<string | null>(null);
+
   if (view === 'network') {
     const leaves = project.tasks.filter((t) => !t.summary);
     const depth = new Map<number, number>();
@@ -176,13 +196,42 @@ export function OtherViews({
     const showStdRate = !hidden.has('standardRate');
     const showGroup = !hidden.has('group');
     const showAction = !hidden.has('action');
+    const visibleMap: Record<string, boolean> = {
+      initials: showInitials,
+      type: showType,
+      maxUnits: showMaxUnits,
+      standardRate: showStdRate,
+      group: showGroup,
+      action: showAction,
+    };
+    const orderedResCols = resColOrder.filter((cid) => visibleMap[cid]);
+    const headerMeta: Record<string, { label: string; className: string }> = {
+      initials: { label: 'Initials', className: 'text-left w-24' },
+      type: { label: 'Type', className: 'text-left w-28' },
+      maxUnits: { label: 'Max Units', className: 'text-right w-28' },
+      standardRate: { label: 'Std Rate ($/h)', className: 'text-right w-28' },
+      group: { label: 'Group', className: 'text-left w-36' },
+      action: { label: 'Action', className: 'text-right w-20' },
+    };
+    const dropResCol = (source: string, target: string) => {
+      if (source === target) return;
+      setResColOrder((prev) => {
+        const next = [...prev];
+        const from = next.indexOf(source);
+        const to = next.indexOf(target);
+        if (from < 0 || to < 0) return prev;
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved);
+        return next;
+      });
+    };
     return (
       <div className="flex-1 overflow-auto p-5 space-y-4" style={{ background: tokens.windowBg, color: tokens.text }}>
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold">Resource Sheet</h2>
             <p className="text-xs" style={{ color: tokens.muted }}>
-              Work, material, and cost resources with availability and standard rates.
+              Work, material, and cost resources with availability and standard rates. Resource Name stays fixed; drag other headers to reorder.
             </p>
           </div>
           <button
@@ -199,13 +248,42 @@ export function OtherViews({
           <table className="w-full text-xs border-collapse">
             <thead>
               <tr style={{ background: tokens.surfaceAlt, color: tokens.muted }}>
-                <th className="text-left px-3 py-2 font-semibold">Name</th>
-                {showInitials && <th className="text-left px-3 py-2 font-semibold w-24">Initials</th>}
-                {showType && <th className="text-left px-3 py-2 font-semibold w-28">Type</th>}
-                {showMaxUnits && <th className="text-right px-3 py-2 font-semibold w-28">Max Units</th>}
-                {showStdRate && <th className="text-right px-3 py-2 font-semibold w-28">Std Rate ($/h)</th>}
-                {showGroup && <th className="text-left px-3 py-2 font-semibold w-36">Group</th>}
-                {showAction && <th className="text-right px-3 py-2 font-semibold w-20">Action</th>}
+                <th className="text-left px-3 py-2 font-semibold" title="Fixed column position">
+                  Name
+                </th>
+                {orderedResCols.map((cid) => (
+                  <th
+                    key={cid}
+                    draggable
+                    title="Drag to reorder column"
+                    onDragStart={() => setDragResCol(cid)}
+                    onDragOver={(e) => {
+                      if (dragResCol && dragResCol !== cid) {
+                        e.preventDefault();
+                        setDragOverResCol(cid);
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverResCol === cid) setDragOverResCol(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragResCol) dropResCol(dragResCol, cid);
+                      setDragResCol(null);
+                      setDragOverResCol(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragResCol(null);
+                      setDragOverResCol(null);
+                    }}
+                    className={`px-3 py-2 font-semibold select-none cursor-grab active:cursor-grabbing ${headerMeta[cid].className}`}
+                    style={{
+                      borderLeft: dragOverResCol === cid ? `2px solid ${tokens.accent}` : undefined,
+                    }}
+                  >
+                    {headerMeta[cid].label}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -218,58 +296,70 @@ export function OtherViews({
                       className="w-full bg-transparent focus:outline-none"
                     />
                   </td>
-                  {showInitials && <td className="px-3 py-2 font-mono">{res.initials}</td>}
-                  {showType && (
-                    <td className="px-3 py-2">
-                      <select
-                        value={res.type}
-                        onChange={(e) => onEditResource(res.id, { type: e.target.value as ResourceItem['type'] })}
-                        className="bg-transparent border rounded px-1.5 py-0.5 text-xs"
-                        style={{ borderColor: tokens.border }}
-                      >
-                        <option value="work">Work</option>
-                        <option value="material">Material</option>
-                        <option value="cost">Cost</option>
-                      </select>
-                    </td>
-                  )}
-                  {showMaxUnits && (
-                    <td className="px-3 py-2 text-right font-mono tabular-nums">
-                      <input
-                        type="number"
-                        step={10}
-                        min={10}
-                        value={Math.round(res.maxUnits * 100)}
-                        onChange={(e) => onEditResource(res.id, { maxUnits: Math.max(0.1, Number(e.target.value) / 100) })}
-                        className="w-16 text-right bg-transparent focus:outline-none"
-                      />
-                      %
-                    </td>
-                  )}
-                  {showStdRate && (
-                    <td className="px-3 py-2 text-right font-mono tabular-nums">
-                      <input
-                        type="number"
-                        step={5}
-                        min={0}
-                        value={res.standardRate}
-                        onChange={(e) => onEditResource(res.id, { standardRate: Math.max(0, Number(e.target.value)) })}
-                        className="w-16 text-right bg-transparent focus:outline-none"
-                      />
-                    </td>
-                  )}
-                  {showGroup && <td className="px-3 py-2">{res.group}</td>}
-                  {showAction && (
-                    <td className="px-3 py-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onDeleteResource(res.id)}
-                        className="text-red-600 hover:underline cursor-pointer"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  )}
+                  {orderedResCols.map((cid) => {
+                    if (cid === 'initials') {
+                      return <td key={cid} className="px-3 py-2 font-mono">{res.initials}</td>;
+                    }
+                    if (cid === 'type') {
+                      return (
+                        <td key={cid} className="px-3 py-2">
+                          <select
+                            value={res.type}
+                            onChange={(e) => onEditResource(res.id, { type: e.target.value as ResourceItem['type'] })}
+                            className="bg-transparent border rounded px-1.5 py-0.5 text-xs"
+                            style={{ borderColor: tokens.border }}
+                          >
+                            <option value="work">Work</option>
+                            <option value="material">Material</option>
+                            <option value="cost">Cost</option>
+                          </select>
+                        </td>
+                      );
+                    }
+                    if (cid === 'maxUnits') {
+                      return (
+                        <td key={cid} className="px-3 py-2 text-right font-mono tabular-nums">
+                          <input
+                            type="number"
+                            step={10}
+                            min={10}
+                            value={Math.round(res.maxUnits * 100)}
+                            onChange={(e) => onEditResource(res.id, { maxUnits: Math.max(0.1, Number(e.target.value) / 100) })}
+                            className="w-16 text-right bg-transparent focus:outline-none"
+                          />
+                          %
+                        </td>
+                      );
+                    }
+                    if (cid === 'standardRate') {
+                      return (
+                        <td key={cid} className="px-3 py-2 text-right font-mono tabular-nums">
+                          <input
+                            type="number"
+                            step={5}
+                            min={0}
+                            value={res.standardRate}
+                            onChange={(e) => onEditResource(res.id, { standardRate: Math.max(0, Number(e.target.value)) })}
+                            className="w-16 text-right bg-transparent focus:outline-none"
+                          />
+                        </td>
+                      );
+                    }
+                    if (cid === 'group') {
+                      return <td key={cid} className="px-3 py-2">{res.group}</td>;
+                    }
+                    return (
+                      <td key={cid} className="px-3 py-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onDeleteResource(res.id)}
+                          className="text-red-600 hover:underline cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -290,12 +380,14 @@ export function OtherViews({
         timescale={usageTimescale}
         dateFormats={usageDateFormats}
         leftColWidths={usageLeftColWidths}
+        leftColOrder={usageLeftColOrder}
         detailRows={usageDetailRows}
         hiddenLeftCols={tableHiddenColumns?.[view] ?? []}
         expandSignal={usageExpandSignal}
         onTimescaleChange={onUsageTimescaleChange}
         onDateFormatChange={onUsageDateFormatChange}
         onLeftColWidthsChange={onUsageLeftColWidthsChange}
+        onLeftColOrderChange={onUsageLeftColOrderChange}
         onDetailRowsChange={onUsageDetailRowsChange}
         onEditBucketWork={onEditUsageBucketWork}
         onOpenTaskDetails={onOpenTaskDetails}

@@ -71,10 +71,16 @@ from ..core.timephased import (
 )
 from ..io.config_store import (
     COLUMN_LABELS,
+    DEFAULT_RESOURCE_COL_ORDER,
+    DEFAULT_USAGE_LEFT_COL_ORDER,
     AppConfig,
+    default_visible_columns,
     duration_unit_suffix,
     format_duration_minutes,
     load_config,
+    normalize_resource_col_order,
+    normalize_usage_left_col_order,
+    normalize_visible_columns,
     save_config,
     unit_to_minutes,
 )
@@ -173,7 +179,11 @@ class MainWindow(QMainWindow):
         self.task_table.setFrameShape(QFrame.Shape.NoFrame)
         self.task_table.verticalHeader().setVisible(False)
         self.task_table.horizontalHeader().setFixedHeight(GanttChartWidget.HEADER_HEIGHT)
-        self.task_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.task_table.horizontalHeader().setSectionsMovable(True)
+        self.task_table.horizontalHeader().sectionMoved.connect(self._on_task_column_moved)
+        self.task_table.horizontalHeader().sectionResized.connect(self._on_task_column_resized)
+        self._moving_task_cols = False
+        self._resizing_task_cols = False
         self.task_table.itemChanged.connect(self._on_task_cell_edited)
         self.task_table.currentCellChanged.connect(self._on_task_row_changed)
         self.gantt_split.addWidget(self.task_table)
@@ -219,12 +229,21 @@ class MainWindow(QMainWindow):
         self.resource_table.setFrameShape(QFrame.Shape.NoFrame)
         self.resource_table.verticalHeader().setVisible(False)
         self.resource_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.resource_table.horizontalHeader().setSectionsMovable(True)
+        self._moving_res_cols = False
+        self._resizing_res_cols = False
+        self.resource_table.horizontalHeader().sectionMoved.connect(self._on_resource_column_moved)
+        self.resource_table.horizontalHeader().sectionResized.connect(self._on_resource_column_resized)
         self.views_stack.addWidget(self.resource_table)
 
         # 3: WBS Tree view
         self.wbs_tree = QTreeWidget()
         self.wbs_tree.setFrameShape(QFrame.Shape.NoFrame)
         self.wbs_tree.setHeaderLabels(["WBS", "Task", "Duration (d)", "Work (h)", "Critical"])
+        self.wbs_tree.header().setSectionsMovable(True)
+        self.wbs_tree.header().sectionMoved.connect(
+            lambda _l, _o, _n: self._enforce_pinned_header_prefix(self.wbs_tree.header(), 2)
+        )
         self.views_stack.addWidget(self.wbs_tree)
 
         # 4: Report summary view
@@ -242,6 +261,7 @@ class MainWindow(QMainWindow):
             initial_timescale=self.config.usage_timescale,
             initial_date_formats=self.config.usage_date_formats,
             initial_left_widths=self.config.usage_left_col_widths_5,
+            initial_left_col_order=self.config.usage_left_col_order,
             initial_detail_rows=self.config.usage_detail_rows,
         )
         self.resource_usage_widget.task_selected.connect(self._on_usage_task_selected)
@@ -249,6 +269,7 @@ class MainWindow(QMainWindow):
         self.resource_usage_widget.timescale_changed.connect(self._on_usage_timescale_changed)
         self.resource_usage_widget.date_format_changed.connect(self._on_usage_date_format_changed)
         self.resource_usage_widget.left_col_widths_changed.connect(self._on_usage_left_widths_changed)
+        self.resource_usage_widget.left_col_order_changed.connect(self._on_usage_left_order_changed)
         self.resource_usage_widget.detail_rows_changed.connect(self._on_usage_detail_rows_changed)
         self.resource_usage_widget.bucket_work_edited.connect(self._on_usage_bucket_work_edited)
         self.views_stack.addWidget(self.resource_usage_widget)
@@ -261,6 +282,7 @@ class MainWindow(QMainWindow):
             initial_timescale=self.config.usage_timescale,
             initial_date_formats=self.config.usage_date_formats,
             initial_left_widths=self.config.usage_left_col_widths_5,
+            initial_left_col_order=self.config.usage_left_col_order,
             initial_detail_rows=self.config.usage_detail_rows,
         )
         self.task_usage_widget.task_selected.connect(self._on_usage_task_selected)
@@ -268,6 +290,7 @@ class MainWindow(QMainWindow):
         self.task_usage_widget.timescale_changed.connect(self._on_usage_timescale_changed)
         self.task_usage_widget.date_format_changed.connect(self._on_usage_date_format_changed)
         self.task_usage_widget.left_col_widths_changed.connect(self._on_usage_left_widths_changed)
+        self.task_usage_widget.left_col_order_changed.connect(self._on_usage_left_order_changed)
         self.task_usage_widget.detail_rows_changed.connect(self._on_usage_detail_rows_changed)
         self.task_usage_widget.bucket_work_edited.connect(self._on_usage_bucket_work_edited)
         self.views_stack.addWidget(self.task_usage_widget)
@@ -549,8 +572,89 @@ class MainWindow(QMainWindow):
             btn.setIcon(make_icon(cid, clr, 16))
 
     def _active_columns(self) -> List[str]:
-        cols = [c for c in self.config.file_settings.visible_columns if c in COLUMN_LABELS]
-        return cols or ["wbs", "name", "duration", "percent", "predecessors"]
+        return normalize_visible_columns(list(self.config.file_settings.visible_columns))
+
+    def _on_task_column_moved(self, logical_idx: int, old_visual_idx: int, new_visual_idx: int) -> None:
+        if self._moving_task_cols or old_visual_idx == new_visual_idx:
+            return
+        hdr = self.task_table.horizontalHeader()
+        cols = self._active_columns()
+        if not (0 <= logical_idx < len(cols)):
+            return
+        visual_order = [cols[hdr.logicalIndex(v)] for v in range(hdr.count())]
+        normalized = normalize_visible_columns(visual_order)
+        self._moving_task_cols = True
+        try:
+            # Reset header visual order cleanly; refresh_all rebuilds logical indices in normalized order
+            for logical in range(hdr.count()):
+                cur_v = hdr.visualIndex(logical)
+                if cur_v != logical:
+                    hdr.moveSection(cur_v, logical)
+        finally:
+            self._moving_task_cols = False
+        if normalized != cols:
+            self.config.file_settings.visible_columns = normalized
+            save_config(self.config)
+            self.refresh_all()
+
+    def _enforce_pinned_header_prefix(self, hdr: QHeaderView, pinned_count: int) -> None:
+        if getattr(self, "_pinning_hdr", False):
+            return
+        self._pinning_hdr = True
+        try:
+            for logical in range(min(pinned_count, hdr.count())):
+                cur_v = hdr.visualIndex(logical)
+                if cur_v != logical:
+                    hdr.moveSection(cur_v, logical)
+        finally:
+            self._pinning_hdr = False
+
+    def _on_task_column_resized(self, logical_index: int, _old_size: int, new_size: int) -> None:
+        if getattr(self, "_resizing_task_cols", False) or getattr(self, "_updating_table", False):
+            return
+        cols = self._active_columns()
+        if 0 <= logical_index < len(cols):
+            cid = cols[logical_index]
+            if cid != "name":
+                self.config.task_col_widths[cid] = max(36, min(600, int(new_size)))
+                save_config(self.config)
+
+    def _active_resource_columns(self) -> List[str]:
+        return ["name"] + normalize_resource_col_order(self.config.resource_col_order)
+
+    def _on_resource_column_moved(self, _logical: int, _old_v: int, _new_v: int) -> None:
+        if getattr(self, "_moving_res_cols", False):
+            return
+        hdr = self.resource_table.horizontalHeader()
+        cols = self._active_resource_columns()
+        new_order: List[str] = []
+        for v in range(hdr.count()):
+            logical = hdr.logicalIndex(v)
+            if 0 <= logical < len(cols) and cols[logical] != "name":
+                new_order.append(cols[logical])
+        self._moving_res_cols = True
+        try:
+            for logical in range(hdr.count()):
+                cur_v = hdr.visualIndex(logical)
+                if cur_v != logical:
+                    hdr.moveSection(cur_v, logical)
+        finally:
+            self._moving_res_cols = False
+        cleaned = normalize_resource_col_order(new_order)
+        if cleaned != self.config.resource_col_order:
+            self.config.resource_col_order = cleaned
+            save_config(self.config)
+            self.refresh_all()
+
+    def _on_resource_column_resized(self, logical_index: int, _old_size: int, new_size: int) -> None:
+        if getattr(self, "_resizing_res_cols", False) or getattr(self, "_updating_table", False):
+            return
+        cols = self._active_resource_columns()
+        if 0 <= logical_index < len(cols):
+            cid = cols[logical_index]
+            if cid != "name":
+                self.config.resource_col_widths[cid] = max(44, min(600, int(new_size)))
+                save_config(self.config)
 
     def _cell_text_for_column(self, task: Task, col_id: str) -> str:
         fs = self.config.file_settings
@@ -619,8 +723,18 @@ class MainWindow(QMainWindow):
         self.task_table.setAlternatingRowColors(fs.show_alternating_rows)
         self.task_table.setColumnCount(len(cols))
         self.task_table.setHorizontalHeaderLabels(headers)
-        if "name" in cols:
-            self.task_table.horizontalHeader().setSectionResizeMode(cols.index("name"), QHeaderView.ResizeMode.Stretch)
+        hdr = self.task_table.horizontalHeader()
+        self._resizing_task_cols = True
+        try:
+            for ci, cid in enumerate(cols):
+                hdr.setSectionResizeMode(
+                    ci,
+                    QHeaderView.ResizeMode.Stretch if cid == "name" else QHeaderView.ResizeMode.Interactive,
+                )
+                if cid != "name" and cid in self.config.task_col_widths:
+                    self.task_table.setColumnWidth(ci, self.config.task_col_widths[cid])
+        finally:
+            self._resizing_task_cols = False
 
         show_sum = fs.show_project_summary_task
         sum_offset = 1 if show_sum else 0
@@ -707,13 +821,42 @@ class MainWindow(QMainWindow):
         self.gantt_chart.set_file_settings(fs)
         self.qat.set_title(self.project.title)
 
-        self.resource_table.setRowCount(len(self.project.resources))
-        for row, res in enumerate(self.project.resources):
-            self.resource_table.setItem(row, 0, QTableWidgetItem(res.name))
-            self.resource_table.setItem(row, 1, QTableWidgetItem(res.resource_type.value.title()))
-            self.resource_table.setItem(row, 2, QTableWidgetItem(f"{res.max_units * 100:.0f}%"))
-            self.resource_table.setItem(row, 3, QTableWidgetItem(f"${res.standard_rate:.2f}/h"))
-            self.resource_table.setItem(row, 4, QTableWidgetItem(res.group))
+        res_cols = self._active_resource_columns()
+        res_labels = {
+            "name": "Name",
+            "type": "Type",
+            "maxUnits": "Max Units",
+            "standardRate": "Std Rate",
+            "group": "Group",
+        }
+        self._resizing_res_cols = True
+        try:
+            self.resource_table.setColumnCount(len(res_cols))
+            self.resource_table.setHorizontalHeaderLabels([res_labels[c] for c in res_cols])
+            rhdr = self.resource_table.horizontalHeader()
+            for ci, cid in enumerate(res_cols):
+                rhdr.setSectionResizeMode(
+                    ci,
+                    QHeaderView.ResizeMode.Stretch if cid == "name" else QHeaderView.ResizeMode.Interactive,
+                )
+                if cid != "name" and cid in self.config.resource_col_widths:
+                    self.resource_table.setColumnWidth(ci, self.config.resource_col_widths[cid])
+            self.resource_table.setRowCount(len(self.project.resources))
+            for row, res in enumerate(self.project.resources):
+                res_vals = {
+                    "name": res.name,
+                    "type": res.resource_type.value.title(),
+                    "maxUnits": f"{res.max_units * 100:.0f}%",
+                    "standardRate": f"${res.standard_rate:.2f}/h",
+                    "group": res.group,
+                }
+                for ci, cid in enumerate(res_cols):
+                    self.resource_table.setItem(row, ci, QTableWidgetItem(res_vals[cid]))
+            res_hidden = set(self.config.table_hidden_columns.get("resources", []))
+            for ci, cid in enumerate(res_cols):
+                self.resource_table.setColumnHidden(ci, cid != "name" and cid in res_hidden)
+        finally:
+            self._resizing_res_cols = False
 
         self.wbs_tree.clear()
         for task in self.project.tasks:
@@ -880,8 +1023,9 @@ class MainWindow(QMainWindow):
     def _apply_table_hidden_columns(self) -> None:
         hidden_map = self.config.table_hidden_columns
         res_hidden = set(hidden_map.get("resources", []))
-        for col_idx, cid in ((1, "type"), (2, "maxUnits"), (3, "standardRate"), (4, "group")):
-            self.resource_table.setColumnHidden(col_idx, cid in res_hidden)
+        res_cols = self._active_resource_columns()
+        for col_idx, cid in enumerate(res_cols):
+            self.resource_table.setColumnHidden(col_idx, cid != "name" and cid in res_hidden)
         wbs_hidden = set(hidden_map.get("wbs", []))
         for col_idx, cid in ((0, "wbs"), (2, "duration"), (3, "work"), (4, "critical")):
             self.wbs_tree.setColumnHidden(col_idx, cid in wbs_hidden)
@@ -923,7 +1067,7 @@ class MainWindow(QMainWindow):
                 "Resource Usage Columns",
                 "Choose which columns appear on the left Table Area.",
                 [
-                    ("id", "ID", False),
+                    ("id", "ID", True),
                     ("name", "Resource / Task", True),
                     ("details", "Details", False),
                     ("work", "Total", False),
@@ -935,7 +1079,7 @@ class MainWindow(QMainWindow):
                 "Task Usage Columns",
                 "Choose which columns appear on the left Table Area.",
                 [
-                    ("id", "ID", False),
+                    ("id", "ID", True),
                     ("name", "Task / Resource", True),
                     ("details", "Details", False),
                     ("work", "Total", False),
@@ -954,7 +1098,30 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         if dlg.exec():
-            self.config.table_hidden_columns[key] = dlg.hidden_column_ids()
+            if dlg.reset_requested:
+                self.config.table_hidden_columns[key] = []
+                if key == "resources":
+                    self.config.resource_col_order = list(DEFAULT_RESOURCE_COL_ORDER)
+                    self.config.resource_col_widths = {}
+                    self.refresh_all()
+                elif key in ("resource_usage", "task_usage"):
+                    self.config.usage_left_col_order = list(DEFAULT_USAGE_LEFT_COL_ORDER)
+                    self.config.usage_left_col_widths_5 = list(TimePhasedUsageWidget.DEFAULT_LEFT_WIDTHS)
+                    self.resource_usage_widget.set_left_col_order(self.config.usage_left_col_order)
+                    self.task_usage_widget.set_left_col_order(self.config.usage_left_col_order)
+                    self.resource_usage_widget.set_left_col_widths(self.config.usage_left_col_widths_5)
+                    self.task_usage_widget.set_left_col_widths(self.config.usage_left_col_widths_5)
+                elif key == "wbs":
+                    whdr = self.wbs_tree.header()
+                    for logical in range(whdr.count()):
+                        cur_v = whdr.visualIndex(logical)
+                        if cur_v != logical:
+                            whdr.moveSection(cur_v, logical)
+            else:
+                hidden = dlg.hidden_column_ids()
+                if key in ("resource_usage", "task_usage"):
+                    hidden = [c for c in hidden if c not in ("id", "name")]
+                self.config.table_hidden_columns[key] = hidden
             self._apply_table_hidden_columns()
             save_config(self.config)
 
@@ -985,6 +1152,16 @@ class MainWindow(QMainWindow):
         self.config.usage_left_col_widths_5 = cleaned
         self.resource_usage_widget.set_left_col_widths(cleaned)
         self.task_usage_widget.set_left_col_widths(cleaned)
+        save_config(self.config)
+
+    def _on_usage_left_order_changed(self, order: List[str]) -> None:
+        cleaned = normalize_usage_left_col_order(order)
+        if cleaned == self.config.usage_left_col_order:
+            return
+        self.config.usage_left_col_order = cleaned
+        self.resource_usage_widget.set_left_col_order(cleaned)
+        self.task_usage_widget.set_left_col_order(cleaned)
+        save_config(self.config)
 
     def _on_usage_detail_rows_changed(self, detail_rows: List[str]) -> None:
         cleaned = [f for f in DEFAULT_USAGE_DETAIL_ROWS if f in detail_rows]

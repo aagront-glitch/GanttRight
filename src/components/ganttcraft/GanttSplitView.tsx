@@ -17,6 +17,8 @@ import {
   LINK_TYPE_LABELS,
   MAX_TASK_PREDECESSORS,
   MAX_TASK_RESOURCES,
+  normalizeVisibleColumns,
+  PINNED_COLUMN_IDS,
   resolveTableFontCss,
   unitToDays,
   type ConstraintType,
@@ -49,6 +51,7 @@ interface GanttSplitViewProps {
   onAssignResource: (taskId: number, resourceId: number, units: number) => void;
   onUpdateAssignment: (assignmentId: number, patch: { resourceId?: number; units?: number }) => void;
   onRemoveAssignment: (assignmentId: number) => void;
+  onReorderColumns?: (nextCols: TaskColumnId[]) => void;
   onCloseInspector: () => void;
 }
 
@@ -153,11 +156,14 @@ export function GanttSplitView({
   onAssignResource,
   onUpdateAssignment,
   onRemoveAssignment,
+  onReorderColumns,
   onCloseInspector,
 }: GanttSplitViewProps) {
   const [dragPredId, setDragPredId] = useState<number | null>(null);
   const [dragPoint, setDragPoint] = useState<{ x: number; y: number } | null>(null);
   const [hoveredTaskId, setHoveredTaskId] = useState<number | null>(null);
+  const [dragHeaderCol, setDragHeaderCol] = useState<TaskColumnId | null>(null);
+  const [dragOverHeaderCol, setDragOverHeaderCol] = useState<TaskColumnId | null>(null);
   const [barDrag, setBarDrag] = useState<{
     taskId: number;
     mode: 'resize_end' | 'resize_start' | 'move' | 'progress';
@@ -198,10 +204,10 @@ export function GanttSplitView({
   const colBaseline = fileSettings.barColors.baselineBar ?? '#64748B';
 
   const visibleColumns = useMemo(() => {
-    const ordered = fileSettings.visibleColumns
+    const normalized = normalizeVisibleColumns(fileSettings.visibleColumns);
+    return normalized
       .map((id) => ALL_COLUMNS.find((c) => c.id === id))
       .filter((c): c is NonNullable<typeof c> => Boolean(c));
-    return ordered.length > 0 ? ordered : ALL_COLUMNS.filter((c) => c.defaultVisible);
   }, [fileSettings.visibleColumns]);
 
   const tt = fileSettings.taskTable ?? createDefaultFileSettings().taskTable;
@@ -585,20 +591,64 @@ export function GanttSplitView({
         >
           <thead className="sticky top-0 z-10">
             <tr style={{ background: tableHeaderBg, color: tableHeaderFg, height: HEADER_H }}>
-              {visibleColumns.map((col) => (
-                <th
-                  key={col.id}
-                  className={`font-semibold px-2.5 border-b border-r whitespace-nowrap ${
-                    col.align === 'right' ? 'text-right' : 'text-left'
-                  }`}
-                  style={{
-                    borderColor: tokens.border,
-                    minWidth: col.width,
-                  }}
-                >
-                  {col.id === 'duration' ? `Dur (${durSuffix})` : col.label}
-                </th>
-              ))}
+              {visibleColumns.map((col) => {
+                const isPinned = PINNED_COLUMN_IDS.includes(col.id);
+                const canDrag = !isPinned && Boolean(onReorderColumns);
+                return (
+                  <th
+                    key={col.id}
+                    draggable={canDrag}
+                    title={
+                      canDrag
+                        ? 'Drag to reorder column'
+                        : 'Fixed column position'
+                    }
+                    onDragStart={() => {
+                      if (canDrag) setDragHeaderCol(col.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (canDrag && dragHeaderCol && dragHeaderCol !== col.id) {
+                        e.preventDefault();
+                        setDragOverHeaderCol(col.id);
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverHeaderCol === col.id) setDragOverHeaderCol(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (canDrag && dragHeaderCol && dragHeaderCol !== col.id && onReorderColumns) {
+                        const normalized = normalizeVisibleColumns(fileSettings.visibleColumns);
+                        const pinned = normalized.filter((c) => PINNED_COLUMN_IDS.includes(c));
+                        const movable = normalized.filter((c) => !PINNED_COLUMN_IDS.includes(c));
+                        const fromIdx = movable.indexOf(dragHeaderCol);
+                        const toIdx = movable.indexOf(col.id);
+                        if (fromIdx >= 0 && toIdx >= 0) {
+                          const [moved] = movable.splice(fromIdx, 1);
+                          movable.splice(toIdx, 0, moved);
+                          onReorderColumns(normalizeVisibleColumns([...pinned, ...movable]));
+                        }
+                      }
+                      setDragHeaderCol(null);
+                      setDragOverHeaderCol(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragHeaderCol(null);
+                      setDragOverHeaderCol(null);
+                    }}
+                    className={`font-semibold px-2.5 border-b border-r whitespace-nowrap select-none ${
+                      col.align === 'right' ? 'text-right' : 'text-left'
+                    } ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                    style={{
+                      borderColor: tokens.border,
+                      borderLeft: dragOverHeaderCol === col.id ? `2px solid ${tokens.accent}` : undefined,
+                      minWidth: col.width,
+                    }}
+                  >
+                    {col.id === 'duration' ? `Dur (${durSuffix})` : col.label}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
