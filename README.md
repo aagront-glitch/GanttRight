@@ -2,9 +2,9 @@
 
 **Latest Production Release: GanttPath 1.3 (`v1.3.0`)** · Linux Desktop (PyQt6) & Headless CLI
 
-GanttPath is a modern, bloat-free project management and Critical Path Method (CPM) scheduling application built specifically for Linux. It gives you the scheduling tools you actually use—WBS hierarchies, dependencies with lag/lead, working-time calendars, resource leveling, baselines, and Microsoft Project `.mpp` interoperability—without Java runtimes, cloud sign-ins, telemetry, or enterprise bloat.
+GanttPath is a modern, bloat-free project management and Critical Path Method (CPM) scheduling application built specifically for Linux. It gives you the scheduling tools you actually use—WBS hierarchies, dependencies with lag/lead, working-time calendars, resource leveling, baselines, task custom fields, and Microsoft Project `.mpp` interoperability—without Java runtimes, cloud sign-ins, telemetry, or enterprise bloat.
 
-![GanttRight 1.3 Desktop Screenshot](https://github.com/aagront-glitch/GanttPath/blob/main/public/assets/aistudio/Screenshot_GanttRight_1-3.png?raw=true)
+![GanttPath 1.3 Desktop Screenshot](https://github.com/aagront-glitch/GanttPath/blob/main/public/assets/aistudio/Screenshot_GanttPath_1-3.png?raw=true)
 
 ---
 
@@ -21,13 +21,14 @@ GanttPath is a modern, bloat-free project management and Critical Path Method (C
 
 ### Desktop App (`PyQt6`)
 * **Interactive Gantt Chart & Task Table:** Synchronized scrolling, drag-to-link dependencies, drag-and-drop bar edge resizing with live calendar-snapped tooltips, 3D rounded bars, summary brackets, milestones, and toggleable dependency arrows.
+* **Task Custom Fields (Up to 30 per Project, Tasks Only):** Open **Project → Properties → Custom Fields** to create up to 30 custom task columns (`Date`, `Duration`, `Text`, `Flag`, or `Number`) with format-restricted name validation, a **Summary Rows** rollup pull-down (defaulting to `None (Blank)`, plus `Compute Using Formula`, `Sum`, `Average`, `Minimum`, `Maximum`, `Count`, `Any Yes`, and `All Yes`), and a safe zero-`eval` formula editor supporting Microsoft Project custom field functions with an optional leading `=`.
 * **Time-Phased Usage Grids:** Dedicated **Resource Usage** and **Task Usage** views with Day/Week/Month scales, Hours/Units % toggle, overallocation highlights, capacity tooltips, and CSV export.
 * **Ergonomic Editing & Undo:** Collapsible right-hand **Task Information** pane (General, Predecessors, Resources tabs) so you can edit without modal pop-up fatigue, plus single-step `Ctrl+Z` undo for entire **Resource Leveling** runs and a jump-back **Undo History** dialog.
 * **Customization & Persistence:** Light, Dark, and Colorful (green) themes; customizable fonts, bar geometry, row heights, duration units (`m`/`h`/`d`/`w`), optional WBS 0 project summary row, and drag-and-drop column reordering saved across sessions.
-* **Auto-Save & Crash Recovery:** Atomic recovery snapshots every 60 seconds when unsaved changes exist (`~/.local/share/GanttRight/recovery/`), with a Restore / Discard prompt on next launch.
+* **Auto-Save & Crash Recovery:** Atomic recovery snapshots every 60 seconds when unsaved changes exist (`~/.local/share/GanttPath/recovery/`), with a Restore / Discard prompt on next launch.
 * **Multi-Baseline & Alternate Views:** Main Baseline plus Baselines 1–9 with timestamps, Network Diagram, WBS Tree, Resource Sheet, Report view, and an interactive searchable Help Center (`F1`).
 
-### Headless Linux CLI (`ganttright`)
+### Headless Linux CLI (`ganttpath`)
 Runs with zero display server or PyQt6 import required—ideal for automation, scripts, and CI/CD pipelines:
 
 | Command | Description |
@@ -43,13 +44,13 @@ Runs with zero display server or PyQt6 import required—ideal for automation, s
 | `convert <input> -o <output.{xml,csv,json}>` | Convert schedules across formats (including `.mpp` → `.xml`/`.csv`/`.json`). |
 | `backends [--json]` | Check local `.mpp` import backend availability. |
 
-*(Running `ganttright` with no arguments or a bare file path launches the desktop GUI. Shorthand flags `--check`, `--info`, `--export-csv`, `--export-xml`, `--export-json`, and `--version` are also supported.)*
+*(Running `ganttpath` with no arguments or a bare file path launches the desktop GUI. Shorthand flags `--check`, `--info`, `--export-csv`, `--export-xml`, `--export-json`, and `--version` are also supported.)*
 
 ---
 
 ## Downloads
 
-* **Latest Release (v1.3.0):** [GanttRight-1.3.0-linux-amd64.zip](https://github.com/aagront-glitch/GanttRight/blob/main/linux_app/GanttRight-1.3/GanttRight-1.3.0-linux-amd64.zip) *(recommended: also attach this and the AppImage to GitHub **Releases**)*
+* **Latest Release (v1.3.0):** [GanttPath-1.3.0-linux-amd64.zip](https://github.com/aagront-glitch/GanttPath/blob/main/linux_app/GanttPath-1.3/GanttPath-1.3.0-linux-amd64.zip) *(recommended: also attach this and the AppImage to GitHub **Releases**)*
 * **Archived Baselines:** Previous archives (`v1.2.3`, `v1.1.0`, `v1.0.0`) remain available under `linux_app/`.
 
 All Linux archives target `amd64` (`x86_64`).
@@ -61,9 +62,9 @@ All Linux archives target `amd64` (`x86_64`).
 | Format | Import | Export | Details |
 | :--- | :---: | :---: | :--- |
 | **Microsoft Project (`.mpp`)** | Yes | — | Native zero-Java MPP14+ reader (Project 2010–365). Optional `mpxj` + Java JRE adds legacy Project 98–2007 support. |
-| **MS Project XML (`mspdi_pj12.xsd`)** | Yes | Yes | MS Project 2007 XML schema (`SaveVersion=12`, baselines 0–9, holiday exceptions, ISO-8601 durations). |
+| **MS Project XML (`mspdi_pj12.xsd`)** | Yes | Yes | MS Project 2007 XML schema (`SaveVersion=12`, baselines 0–9, holiday exceptions, ISO-8601 durations, and `<GanttPathCustomFields>` formulas & summary row rollups). |
 | **Legacy MPX (`.mpx`)** | Yes | — | Text-delimited records 30, 50, 70, and 75. |
-| **CSV (`.csv`)** | — | Yes | Exports all populated Task Sheet columns (RFC-4180 escaped, honors configured duration units). |
+| **CSV (`.csv`)** | — | Yes | Exports all populated Task Sheet columns including evaluated task custom fields (RFC-4180 escaped, honors configured duration units). |
 | **PDF (`.pdf`)** | — | Yes | Rendered via Qt `QPrinter`. |
 
 ---
@@ -77,12 +78,12 @@ sudo apt install -y python3-venv python3-pip libxcb-cursor0 libgl1 libxkbcommon-
 # Optional: legacy Project 98–2007 binary .mpp support
 sudo apt install -y default-jre-headless
 
-cd linux_app/GanttRight-1.3
-chmod +x run.sh ganttright packaging/build_appimage.sh
+cd linux_app/GanttPath-1.3
+chmod +x run.sh ganttpath packaging/build_appimage.sh
 
 # Try the headless CLI on the bundled sample schedule
-./ganttright info samples/sample_schedule.xml
-./ganttright check samples/sample_schedule.xml
+./ganttpath info samples/sample_schedule.xml
+./ganttpath check samples/sample_schedule.xml
 
 # Launch the desktop GUI
 ./run.sh
@@ -93,17 +94,17 @@ You can also pass a file directly: `./run.sh path/to/schedule.xml`
 ### Building a Standalone AppImage
 
 ```bash
-cd linux_app/GanttRight-1.3
+cd linux_app/GanttPath-1.3
 chmod +x packaging/build_appimage.sh
 ./packaging/build_appimage.sh
 ```
 
-This runs the 46-test suite, creates a PyInstaller bundle, downloads `appimagetool` if needed, and outputs `GanttRight-1.3.0-<arch>.AppImage` alongside a `.sha256` checksum.
+This runs the 57-test suite, creates a PyInstaller bundle, downloads `appimagetool` if needed, and outputs `GanttPath-1.3.0-<arch>.AppImage` alongside a `.sha256` checksum.
 
 ### Running Tests
 
 ```bash
-cd linux_app/GanttRight-1.3
+cd linux_app/GanttPath-1.3
 python3 -m unittest discover -s tests -v
 ```
 
@@ -112,14 +113,14 @@ python3 -m unittest discover -s tests -v
 ## Repository Layout
 
 ```text
-GanttRight/
+GanttPath/
 ├── linux_app/
-│   ├── GanttRight-1.3/          # Latest production release (v1.3.0, Desktop + CLI)
-│   │   ├── ganttcraft/          # cli.py, core/, io/, ui/
-│   │   ├── ganttright           # Headless CLI launcher
-│   │   ├── packaging/           # AppImage builder, .desktop, AppStream XML
+│   ├── GanttPath-1.3/           # Latest production release (v1.3.0, Desktop + CLI)
+│   │   ├── ganttcraft/          # cli.py, core/ (incl. custom_fields.py), io/, ui/
+│   │   ├── ganttpath            # Headless CLI launcher
+│   │   ├── packaging/           # AppImage builder, .desktop, AppStream XML, release notes
 │   │   ├── samples/             # Bundled sample_schedule.xml
-│   │   ├── tests/               # 46 unit & regression tests
+│   │   ├── tests/               # 57 unit & regression tests (incl. test_cli.py, test_custom_fields.py)
 │   │   └── run.sh               # Virtualenv setup & GUI launcher
 │   └── ...                      # Archived baseline releases (v1.0.0 – v1.2.3)
 └── src/                         # Internal React + TypeScript companion workbench
@@ -132,14 +133,13 @@ GanttRight/
 ## Roadmap
 
 ### Planned for 1.3.1+
-* Custom columns and custom fields for tasks
 * Crisp PNG / SVG Gantt chart export for Slack, email, wikis, and slides
 * Quick Task Search & Filter Bar (`Ctrl+F`)
 * Optional baseline variance / "Slipped vs. Baseline" indicator & filter
 * Native `.deb` packaging with MIME type associations
 
 ### Explicitly Out of Scope
-To keep GanttRight fast and focused, the following are intentionally deprioritized:
+To keep GanttPath fast and focused, the following are intentionally deprioritized:
 * **EVMS (BCWS / BCWP / ACWP) & S-curves:** Better served by dedicated earned-value management tools.
 * **Multi-page plotted Gantt printing:** Prioritized below PNG/SVG export, XML, CSV, and basic PDF sharing.
 

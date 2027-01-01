@@ -20,11 +20,11 @@ export interface LinuxReleaseSpec {
  * Update this constant and BASELINED_MODULES whenever a new release is baselined.
  */
 export const BASELINED_LINUX_RELEASE: LinuxReleaseSpec = {
-  label: 'GanttRight 1.3',
+  label: 'GanttPath 1.3',
   version: '1.3.0',
-  folder: 'GanttRight-1.3',
-  zipFolder: 'GanttRight-1.3.0-linux-amd64',
-  zipFilename: 'GanttRight-1.3.0-linux-amd64.zip',
+  folder: 'GanttPath-1.3',
+  zipFolder: 'GanttPath-1.3.0-linux-amd64',
+  zipFilename: 'GanttPath-1.3.0-linux-amd64.zip',
   preRelease: false,
 };
 
@@ -32,11 +32,11 @@ export const BASELINED_LINUX_RELEASE: LinuxReleaseSpec = {
  * Previous baselined Linux amd64 release kept available for rollback & comparison.
  */
 export const PRE_RELEASE_LINUX_BUILD: LinuxReleaseSpec = {
-  label: 'GanttRight 1.2.3 (Previous Baseline)',
+  label: 'GanttPath 1.2.3 (Previous Baseline)',
   version: '1.2.3',
   folder: 'GanttRight-1.2.3',
-  zipFolder: 'GanttRight-1.2.3-linux-amd64',
-  zipFilename: 'GanttRight-1.2.3-linux-amd64.zip',
+  zipFolder: 'GanttPath-1.2.3-linux-amd64',
+  zipFilename: 'GanttPath-1.2.3-linux-amd64.zip',
   preRelease: false,
 };
 
@@ -44,10 +44,10 @@ export const PRE_RELEASE_LINUX_BUILD: LinuxReleaseSpec = {
 // or Python bytecode artifacts as raw text modules.
 const BASELINED_MODULES = import.meta.glob(
   [
-    '/linux_app/GanttRight-1.3/**/*',
-    '!/linux_app/GanttRight-1.3/**/*.zip',
-    '!/linux_app/GanttRight-1.3/**/__pycache__/**',
-    '!/linux_app/GanttRight-1.3/**/*.pyc',
+    '/linux_app/GanttPath-1.3/**/*',
+    '!/linux_app/GanttPath-1.3/**/*.zip',
+    '!/linux_app/GanttPath-1.3/**/__pycache__/**',
+    '!/linux_app/GanttPath-1.3/**/*.pyc',
   ],
   {
     query: '?raw',
@@ -89,7 +89,7 @@ function collectFiles(spec: LinuxReleaseSpec, modules: Record<string, string>): 
       return {
         path: rel,
         content: typeof content === 'string' ? content : String(content),
-        executable: rel.endsWith('.sh') || rel === 'ganttright',
+        executable: rel.endsWith('.sh') || rel === 'ganttpath',
       };
     })
     .sort((a, b) => a.path.localeCompare(b.path));

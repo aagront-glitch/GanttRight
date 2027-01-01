@@ -87,7 +87,7 @@ export function importMppToProject(
   if (detected !== 'mpp14') {
     throw new Error(
       'This file is not a supported MPP14+ (Project 2010–365) file. ' +
-        'For older Project 98–2007 .mpp files, export to MS Project XML (.xml) or open it in the GanttRight Linux desktop app with MPXJ installed.'
+        'For older Project 98–2007 .mpp files, export to MS Project XML (.xml) or open it in the GanttPath Linux desktop app with MPXJ installed.'
     );
   }
 

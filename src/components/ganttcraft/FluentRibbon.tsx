@@ -300,7 +300,7 @@ export function FluentRibbon({
         </div>
 
         <div className="font-display text-xs font-semibold tracking-tight truncate">
-          GanttRight — {projectTitle}
+          GanttPath — {projectTitle}
         </div>
 
         <button

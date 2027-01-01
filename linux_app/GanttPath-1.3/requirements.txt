@@ -1,0 +1,6 @@
+PyQt6==6.7.1
+olefile>=0.47
+pytest==8.3.3
+pyinstaller==6.10.0
+# Optional for full binary .mpp import (Project 98–365, requires Java JRE):
+# mpxj>=14.0.0

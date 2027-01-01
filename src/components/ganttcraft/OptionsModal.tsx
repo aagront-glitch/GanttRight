@@ -145,7 +145,7 @@ export function OptionsModal({ settings, tokens, onSave, onClose, onOpenRecovery
           className="px-5 py-3.5 border-b flex items-center justify-between"
           style={{ borderColor: tokens.border }}
         >
-          <h2 className="text-sm font-semibold">GanttRight Options</h2>
+          <h2 className="text-sm font-semibold">GanttPath Options</h2>
           <button
             type="button"
             onClick={onClose}

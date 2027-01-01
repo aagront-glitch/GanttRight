@@ -255,7 +255,7 @@ export function BackstageView({
             <div>
               <h1 className="text-2xl font-bold">Open Project</h1>
               <p className="text-sm mt-1" style={{ color: tokens.muted }}>
-                Import a Microsoft Project <strong>.mpp</strong> (Project 2010–365 / MPP14+), MS Project 2007 <strong>.xml</strong> (mspdi_pj12), or GanttRight <strong>.gantt.json</strong> file directly into the live scheduler. Older Project 98–2007 `.mpp` and legacy `.mpx` files are supported in the Linux desktop app.
+                Import a Microsoft Project <strong>.mpp</strong> (Project 2010–365 / MPP14+), MS Project 2007 <strong>.xml</strong> (mspdi_pj12), or GanttPath <strong>.gantt.json</strong> file directly into the live scheduler. Older Project 98–2007 `.mpp` and legacy `.mpx` files are supported in the Linux desktop app.
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
@@ -373,7 +373,7 @@ export function BackstageView({
                 <div className="max-w-md">
                   <div className="text-sm font-semibold">Save As MS Project XML (.xml)</div>
                   <div className="text-xs" style={{ color: tokens.muted }}>
-                    Standard MSPDI XML format compatible with the GanttRight Linux app and other CPM tools.
+                    Standard MSPDI XML format compatible with the GanttPath Linux app and other CPM tools.
                   </div>
                 </div>
                 <button
@@ -547,9 +547,9 @@ export function BackstageView({
 
         {section === 'about' && (
           <div className="max-w-2xl space-y-4">
-            <h1 className="text-2xl font-bold">About GanttRight 1.1.0</h1>
+            <h1 className="text-2xl font-bold">About GanttPath 1.3.0</h1>
             <p className="text-sm leading-relaxed" style={{ color: tokens.text }}>
-              GanttRight is an original, clean-room desktop project management suite for Linux built with Python 3.10+ and PyQt6 (paired with this interactive browser workbench).
+              GanttPath is an original, clean-room desktop project management suite for Linux built with Python 3.10+ and PyQt6 (paired with this interactive browser workbench).
             </p>
             <p className="text-sm leading-relaxed" style={{ color: tokens.muted }}>
               <strong>Clean-Room Attribution:</strong> The scheduling engine is a clean-room re-implementation inspired by the documented CPM behavior of open-source ProjectLibre. No Microsoft code, icons, fonts, or trademarks are used, and zero telemetry or cloud sign-in services exist. All ribbon icons use open-source Lucide vector assets (web) and procedurally drawn QPainter vector shapes (Linux desktop).

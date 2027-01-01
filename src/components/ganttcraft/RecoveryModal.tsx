@@ -36,7 +36,7 @@ export function CrashRecoveryModal({
 
         <div className="p-5 space-y-3 text-xs">
           <p className="font-medium text-[13px]">
-            GanttRight found an auto-saved schedule from your last session.
+            GanttPath found an auto-saved schedule from your last session.
           </p>
           <p style={{ color: tokens.muted }}>
             It looks like the page was closed or reloaded before your latest changes were saved.

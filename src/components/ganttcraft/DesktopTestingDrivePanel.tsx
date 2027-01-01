@@ -97,7 +97,7 @@ export function DesktopTestingDrivePanel({ tokens, onNotify }: DesktopTestingDri
   const [folderSearch, setFolderSearch] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<DriveFolder | null>(null);
 
-  const [docTitle, setDocTitle] = useState('GanttRight Desktop Test Plan (v1.3.0 & v1.2.3)');
+  const [docTitle, setDocTitle] = useState('GanttPath Desktop Test Plan (v1.3.0 & v1.2.3)');
   const [uploadFormat, setUploadFormat] = useState<UploadFormat>('google_doc');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -182,7 +182,7 @@ export function DesktopTestingDrivePanel({ tokens, onNotify }: DesktopTestingDri
       setAuthNotice('Please sign in to Google Drive before posting.');
       return;
     }
-    const cleanTitle = docTitle.trim() || 'GanttRight Desktop Test Plan';
+    const cleanTitle = docTitle.trim() || 'GanttPath Desktop Test Plan';
     setIsUploading(true);
     setUploadError(null);
     try {
@@ -226,7 +226,7 @@ export function DesktopTestingDrivePanel({ tokens, onNotify }: DesktopTestingDri
   };
 
   const handleDownloadMarkdown = () => {
-    const cleanTitle = (docTitle.trim() || 'GanttRight-Desktop-Test-Plan').replace(/[^a-zA-Z0-9._-]+/g, '_');
+    const cleanTitle = (docTitle.trim() || 'GanttPath-Desktop-Test-Plan').replace(/[^a-zA-Z0-9._-]+/g, '_');
     const blob = new Blob([buildDesktopTestPlanMarkdown(docTitle.trim() || undefined)], {
       type: 'text/markdown;charset=utf-8',
     });
@@ -247,7 +247,7 @@ export function DesktopTestingDrivePanel({ tokens, onNotify }: DesktopTestingDri
         <div>
           <h1 className="text-2xl font-bold">Desktop Testing &amp; Google Drive</h1>
           <p className="text-sm mt-1" style={{ color: tokens.muted }}>
-            Full {TOTAL_DESKTOP_TEST_CASES}-case manual test checklist covering GanttRight 1.3.0 (baselined, incl.
+            Full {TOTAL_DESKTOP_TEST_CASES}-case manual test checklist covering GanttPath 1.3.0 (baselined, incl.
             headless CLI) and 1.2.3 (previous baseline).
           </p>
         </div>
@@ -552,7 +552,7 @@ export function DesktopTestingDrivePanel({ tokens, onNotify }: DesktopTestingDri
               <strong style={{ color: tokens.text }}>
                 {uploadFormat === 'google_doc' ? 'Google Doc' : 'Markdown (.md) file'}
               </strong>{' '}
-              named <strong style={{ color: tokens.text }}>{docTitle.trim() || 'GanttRight Desktop Test Plan'}</strong>{' '}
+              named <strong style={{ color: tokens.text }}>{docTitle.trim() || 'GanttPath Desktop Test Plan'}</strong>{' '}
               containing all {TOTAL_DESKTOP_TEST_CASES} desktop test cases inside your Google Drive folder{' '}
               <strong style={{ color: tokens.text }}>{selectedFolder.name}</strong>?
             </p>

@@ -26,7 +26,7 @@ export interface ScheduleSummary {
 export function createSampleProjectData(): ProjectData {
   const base: ProjectData = {
     title: 'Platform 2.0 Linux Launch',
-    author: 'GanttRight Team',
+    author: 'GanttPath Team',
     company: 'Open Desktop Lab',
     startDate: '2026-01-05',
     statusDateDay: 9,
@@ -734,7 +734,7 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
   });
   lines.push('  </Assignments>');
   if (scheduled.customFields && scheduled.customFields.length > 0) {
-    lines.push('  <GanttRightCustomFields>');
+    lines.push('  <GanttPathCustomFields>');
     scheduled.customFields.slice(0, MAX_CUSTOM_FIELDS).forEach((cf) => {
       lines.push(
         `    <CustomField id="${esc(cf.fieldId)}" name="${esc(cf.name)}" type="${esc(cf.fieldType)}" summary="${esc(cf.summaryAction ?? 'none')}">`
@@ -742,7 +742,7 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
       lines.push(`      <Formula>${esc(cf.formula)}</Formula>`);
       lines.push('    </CustomField>');
     });
-    lines.push('  </GanttRightCustomFields>');
+    lines.push('  </GanttPathCustomFields>');
   }
   lines.push('</Project>');
   return lines.join('\n');
@@ -973,7 +973,7 @@ export function importMspXmlToProject(xmlText: string): ProjectData | null {
         .filter((a) => a.taskId > 0 && a.resourceId > 0)
     : [];
 
-  const cfsEl = getDirectChild(root, 'GanttRightCustomFields');
+  const cfsEl = getDirectChild(root, 'GanttPathCustomFields');
   const customFields: CustomFieldDef[] = [];
   if (cfsEl) {
     for (const el of getDirectChildren(cfsEl, 'CustomField')) {

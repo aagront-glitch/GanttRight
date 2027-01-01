@@ -137,7 +137,7 @@ export async function uploadFileToDriveFolder(
     content: string;
   },
 ): Promise<UploadedDriveFile> {
-  const boundary = `ganttright_${Math.random().toString(36).slice(2)}_${Date.now()}`;
+  const boundary = `ganttpath_${Math.random().toString(36).slice(2)}_${Date.now()}`;
   const metadata: Record<string, unknown> = {
     name: params.name,
     parents: [params.folderId],

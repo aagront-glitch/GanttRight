@@ -62,7 +62,7 @@ const GETTING_STARTED_TOPICS: NarrativeTopic[] = [
     keywords: 'task milestone summary wbs indent outdent insert add hierarchy',
     narrative: [
       'Every schedule begins by building your work breakdown structure (WBS). You can add standard tasks for work that takes time, zero-duration milestones to mark key approvals or deliverables, and summary rows that automatically roll up the start date, finish date, duration, and completion percentage of their subtasks.',
-      'Use Indent and Outdent in the Task tab to organize tasks into nested phases. Whenever you move a task into or out of a summary group, GanttRight recalculates WBS numbering and summary rollup bars immediately.',
+      'Use Indent and Outdent in the Task tab to organize tasks into nested phases. Whenever you move a task into or out of a summary group, GanttPath recalculates WBS numbering and summary rollup bars immediately.',
     ],
     detailsTitle: 'How to work with tasks',
     details: [
@@ -82,8 +82,8 @@ const GETTING_STARTED_TOPICS: NarrativeTopic[] = [
     subtitle: 'File → Open',
     keywords: 'import mpp xml json open project file microsoft binary',
     narrative: [
-      'You can bring existing schedules straight into GanttRight without re-typing tasks or dependencies. The web workbench reads Microsoft Project 2010–365 binary .mpp files directly in your browser using mpp-reader-js, so your file stays local and loads quickly.',
-      'GanttRight also imports and exports standard MS Project 2007 XML (MSPDI 2007) files for round-trip compatibility, plus lossless GanttRight JSON snapshots that preserve custom colors, baselines, and project metadata.',
+      'You can bring existing schedules straight into GanttPath without re-typing tasks or dependencies. The web workbench reads Microsoft Project 2010–365 binary .mpp files directly in your browser using mpp-reader-js, so your file stays local and loads quickly.',
+      'GanttPath also imports and exports standard MS Project 2007 XML (MSPDI 2007) files for round-trip compatibility, plus lossless GanttPath JSON snapshots that preserve custom colors, baselines, and project metadata.',
     ],
     detailsTitle: 'What gets imported',
     details: [
@@ -125,7 +125,7 @@ const GETTING_STARTED_TOPICS: NarrativeTopic[] = [
     subtitle: 'Project Tab → Save Baseline',
     keywords: 'baseline save compare variance snapshot slip schedule',
     narrative: [
-      'A baseline freezes a dated snapshot of your current schedule so you can compare planned dates against actual progress as the project evolves. GanttRight supports up to 10 independent baseline slots: the Main Baseline (slot 0) plus numbered Baselines 1 through 9.',
+      'A baseline freezes a dated snapshot of your current schedule so you can compare planned dates against actual progress as the project evolves. GanttPath supports up to 10 independent baseline slots: the Main Baseline (slot 0) plus numbered Baselines 1 through 9.',
       'When baseline ghost bars are enabled in File Settings, each task bar displays its saved baseline underneath the live scheduled bar, making schedule slip or acceleration obvious at a glance.',
     ],
     detailsTitle: 'Baseline capabilities',
@@ -146,7 +146,7 @@ const GETTING_STARTED_TOPICS: NarrativeTopic[] = [
     subtitle: 'Resource Tab → Level All',
     keywords: 'level resources overallocation undo group ctrl+z priority delay',
     narrative: [
-      'When the same resource is assigned to overlapping tasks that exceed their maximum available units, GanttRight flags an overallocation. Running Level All automatically shifts lower-priority conflicting tasks forward in time until the resource conflict is resolved.',
+      'When the same resource is assigned to overlapping tasks that exceed their maximum available units, GanttPath flags an overallocation. Running Level All automatically shifts lower-priority conflicting tasks forward in time until the resource conflict is resolved.',
       'Every individual delay shift applied during a leveling run is grouped into a single undo entry. If you do not like the leveled dates, press Ctrl + Z once—or use Undo History—to reverse the entire leveling run in one step.',
     ],
     detailsTitle: 'Tips for leveling',
@@ -189,7 +189,7 @@ const CUSTOMIZATION_TOPICS: NarrativeTopic[] = [
     subtitle: 'File → Options → Customize Ribbon',
     keywords: 'menu ribbon tab group customize toolbar qat icon size theme light dark colorful keytip alt options',
     narrative: [
-      'GanttRight lets you tailor the ribbon interface to match your workflow. You can declutter rarely used tabs, promote your favorite scheduling commands to the top Quick Access Toolbar, and arrange custom tab groups exactly how you prefer to work.',
+      'GanttPath lets you tailor the ribbon interface to match your workflow. You can declutter rarely used tabs, promote your favorite scheduling commands to the top Quick Access Toolbar, and arrange custom tab groups exactly how you prefer to work.',
       'Visual themes apply across the ribbon, task table, Gantt chart, and inspector panes simultaneously. If you ever want to start fresh after experimenting with layouts, you can reset the ribbon and toolbar back to factory defaults in one click.',
     ],
     detailsTitle: 'What you can customize',
@@ -367,7 +367,7 @@ const SCHEDULING_TOPICS: NarrativeTopic[] = [
     keywords: 'dependency predecessor fs ss ff sf lag lead link tab table finish start',
     narrative: [
       'Dependencies define the logical sequence between tasks so the CPM scheduler knows when each task can begin or finish. Use the Predecessors tab inside Task Information to manage links cleanly in a structured table that shows 5 rows initially and expands up to 30 predecessors per task.',
-      'When selecting a relationship type from the dropdown, GanttRight spells out the full name alongside its abbreviation in parentheses—while displaying only the compact abbreviation inside the table cell so columns stay easy to scan. Lag values default to 0d and support positive lag (waiting time) or negative lead (overlap) in days.',
+      'When selecting a relationship type from the dropdown, GanttPath spells out the full name alongside its abbreviation in parentheses—while displaying only the compact abbreviation inside the table cell so columns stay easy to scan. Lag values default to 0d and support positive lag (waiting time) or negative lead (overlap) in days.',
     ],
     detailsTitle: 'Supported relationship types',
     details: [
@@ -409,7 +409,7 @@ const SCHEDULING_TOPICS: NarrativeTopic[] = [
     subtitle: 'Undo History & Ctrl + Z / Ctrl + Y',
     keywords: 'leveling undo group compound command history revert redo ctrl+z ctrl+y',
     narrative: [
-      'Complex resource leveling runs can shift many tasks across multiple iterations. Instead of cluttering your undo stack with dozens of separate delay edits, GanttRight wraps every shift from a single leveling run inside one grouped CompoundCommand.',
+      'Complex resource leveling runs can shift many tasks across multiple iterations. Instead of cluttering your undo stack with dozens of separate delay edits, GanttPath wraps every shift from a single leveling run inside one grouped CompoundCommand.',
       'That means pressing Ctrl + Z once restores every shifted task back to its pre-leveling schedule together, and pressing Ctrl + Y reapplies the entire run cleanly. Clearing leveling delays is also grouped into a single undoable action.',
     ],
     detailsTitle: 'How grouped undo works',
@@ -430,7 +430,7 @@ const SCHEDULING_TOPICS: NarrativeTopic[] = [
     subtitle: 'CPM Forward & Backward Pass',
     keywords: 'critical path total slack float early late finish forward backward pass',
     narrative: [
-      'Every time you edit a task duration, link, constraint, or calendar, GanttRight runs a Critical Path Method (CPM) forward and backward pass across your project. The forward pass determines Early Start and Early Finish dates; the backward pass computes Late Start and Late Finish dates.',
+      'Every time you edit a task duration, link, constraint, or calendar, GanttPath runs a Critical Path Method (CPM) forward and backward pass across your project. The forward pass determines Early Start and Early Finish dates; the backward pass computes Late Start and Late Finish dates.',
       'Total Slack (float) equals the difference between a task’s Late Finish and Early Finish. Tasks with zero total slack lie directly on the Critical Path—delaying them by even a single working day shifts the overall project finish date.',
     ],
     detailsTitle: 'Key scheduling terms',
@@ -452,15 +452,15 @@ const FORMAT_TOPICS: NarrativeTopic[] = [
     subtitle: 'Direct Local Import',
     keywords: 'mpp microsoft project binary import mpxj zero java 2010 365 98 2007',
     narrative: [
-      'GanttRight supports direct import of binary Microsoft Project (.mpp) files without requiring you to convert them manually in Microsoft Project first. On the web workbench, MPP14+ files (Project 2010 through 365) are parsed completely client-side inside your browser via mpp-reader-js.',
-      'On the Linux desktop app, GanttRight ships with a built-in pure-Python MPP14+ reader that requires zero Java or Node.js. If you also need to open legacy Project 98–2007 .mpp files on desktop, optional MPXJ + Java JRE support is automatically detected when installed.',
+      'GanttPath supports direct import of binary Microsoft Project (.mpp) files without requiring you to convert them manually in Microsoft Project first. On the web workbench, MPP14+ files (Project 2010 through 365) are parsed completely client-side inside your browser via mpp-reader-js.',
+      'On the Linux desktop app, GanttPath ships with a built-in pure-Python MPP14+ reader that requires zero Java or Node.js. If you also need to open legacy Project 98–2007 .mpp files on desktop, optional MPXJ + Java JRE support is automatically detected when installed.',
     ],
     detailsTitle: 'Format details',
     details: [
       'Direction: Import only.',
       'Web support: Project 2010–365 (MPP14+) parsed locally in the browser.',
       'Linux desktop support: built-in zero-Java MPP14+ reader, plus optional MPXJ for Project 98–2007.',
-      'Tip: After importing, save to MS Project XML or GanttRight JSON to preserve local edits.',
+      'Tip: After importing, save to MS Project XML or GanttPath JSON to preserve local edits.',
     ],
     actionLabel: 'Open .mpp File',
     actionId: 'open_backstage_open',
@@ -473,7 +473,7 @@ const FORMAT_TOPICS: NarrativeTopic[] = [
     subtitle: 'Standard Round-Trip Format',
     keywords: 'xml mspdi 2007 schema import export save round trip',
     narrative: [
-      'MS Project 2007 XML (SaveVersion=12) is the recommended interchange format for moving schedules cleanly between GanttRight, Microsoft Project, and other project management tools. GanttRight generates strict mspdi_pj12.xsd element ordering so imported files open reliably without schema warnings.',
+      'MS Project 2007 XML (SaveVersion=12) is the recommended interchange format for moving schedules cleanly between GanttPath, Microsoft Project, and other project management tools. GanttPath generates strict mspdi_pj12.xsd element ordering so imported files open reliably without schema warnings.',
       'XML files carry full project structure including the synthetic UID 0 project summary task, task hierarchy, dependencies with lag/lead in tenths of a minute, ISO-8601 durations, holiday calendar exceptions, resource assignments, and baselines 0 through 9.',
     ],
     detailsTitle: 'Format details',
@@ -494,12 +494,12 @@ const FORMAT_TOPICS: NarrativeTopic[] = [
     subtitle: 'Text-Delimited Exchange Format',
     keywords: 'mpx legacy import linux text delimited records',
     narrative: [
-      'Legacy Microsoft Project Exchange (.mpx) files store schedule data in plain text-delimited records. The GanttRight Linux desktop application includes an MPX importer so older archives can still be reviewed and converted into modern XML schedules.',
+      'Legacy Microsoft Project Exchange (.mpx) files store schedule data in plain text-delimited records. The GanttPath Linux desktop application includes an MPX importer so older archives can still be reviewed and converted into modern XML schedules.',
       'The importer reads the core project, resource, task, and assignment record types and immediately runs the CPM scheduler to compute current dates and critical path slack.',
     ],
     detailsTitle: 'Format details',
     details: [
-      'Direction: Import on GanttRight Linux desktop.',
+      'Direction: Import on GanttPath Linux desktop.',
       'Supported record types: 30 (project header), 50 (resources), 70 (tasks), and 75 (assignments).',
       'Recommended workflow: import in Linux desktop and re-save as MS Project 2007 XML.',
     ],
@@ -512,7 +512,7 @@ const FORMAT_TOPICS: NarrativeTopic[] = [
     subtitle: 'Spreadsheet & Reporting Export',
     keywords: 'csv spreadsheet excel export columns rfc 4180',
     narrative: [
-      'Use CSV export whenever you want to bring task schedules into spreadsheet software, BI dashboards, or custom reporting scripts. Rather than hardcoding a fixed column set, GanttRight dynamically exports every exposable Task Table column that contains values.',
+      'Use CSV export whenever you want to bring task schedules into spreadsheet software, BI dashboards, or custom reporting scripts. Rather than hardcoding a fixed column set, GanttPath dynamically exports every exposable Task Table column that contains values.',
       'Duration values automatically respect your configured global duration unit (Minutes, Hours, Days, or Weeks), and fields containing commas or quotes are properly escaped using RFC-4180 rules.',
     ],
     detailsTitle: 'Format details',
@@ -527,11 +527,11 @@ const FORMAT_TOPICS: NarrativeTopic[] = [
     id: 'fmt_json',
     section: 'formats',
     sectionLabel: 'File Formats',
-    title: 'GanttRight JSON (.gantt.json) — Import / Export',
+    title: 'GanttPath JSON (.gantt.json) — Import / Export',
     subtitle: 'Lossless Local Snapshot',
     keywords: 'json snapshot save local backup lossless metadata colors',
     narrative: [
-      'GanttRight JSON snapshots provide a fast, lossless backup of your entire project inside the web workbench. Unlike external interchange formats that may omit application-specific styling, JSON captures your tasks, baselines, and project metadata exactly as they appear.',
+      'GanttPath JSON snapshots provide a fast, lossless backup of your entire project inside the web workbench. Unlike external interchange formats that may omit application-specific styling, JSON captures your tasks, baselines, and project metadata exactly as they appear.',
       'Snapshots are ideal for keeping local versioned copies of a schedule while iterating on plans before exporting a final XML or CSV deliverable.',
     ],
     detailsTitle: 'Format details',
@@ -662,7 +662,7 @@ export function HelpPanel({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45"
       role="dialog"
       aria-modal="true"
-      aria-label="GanttRight Interactive Help Center"
+      aria-label="GanttPath Interactive Help Center"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -703,7 +703,7 @@ export function HelpPanel({
             <>
               <BookOpen className="w-5 h-5 shrink-0" style={{ color: tokens.accent }} aria-hidden="true" />
               <div className="min-w-0">
-                <h2 className="text-sm font-bold leading-tight">GanttRight Interactive Help Center</h2>
+                <h2 className="text-sm font-bold leading-tight">GanttPath Interactive Help Center</h2>
                 <p className="text-[11px]" style={{ color: tokens.muted }}>
                   v1.3.0 (baselined production release · desktop + headless CLI) · Press F1 anytime
                 </p>
@@ -1033,14 +1033,14 @@ export function HelpPanel({
                     <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: tokens.accent }}>
                       About This Release
                     </div>
-                    <h3 className="text-lg font-bold">GanttRight 1.3 (v1.3.0 — Production Release)</h3>
+                    <h3 className="text-lg font-bold">GanttPath 1.3 (v1.3.0 — Production Release)</h3>
                     <p className="text-xs" style={{ color: tokens.muted }}>
-                      Previous baselined release: GanttRight 1.2.3 (v1.2.3)
+                      Previous baselined release: GanttPath 1.2.3 (v1.2.3)
                     </p>
                   </div>
 
                   <p className="text-sm leading-relaxed">
-                    GanttRight 1.3 introduces a full <strong>headless Linux CLI</strong> (<code>ganttright</code> /{' '}
+                    GanttPath 1.3 introduces a full <strong>headless Linux CLI</strong> (<code>ganttpath</code> /{' '}
                     <code>python -m ganttcraft</code>) alongside the desktop suite—built for Linux power users, SSH
                     sessions, scripts, and CI pipelines with zero display server or PyQt6 startup overhead.
                   </p>
@@ -1054,7 +1054,7 @@ export function HelpPanel({
                     </div>
                     <ul className="space-y-1.5 text-xs leading-relaxed list-disc pl-5">
                       <li>
-                        <strong>Full Headless Linux CLI (<code>ganttright</code>):</strong> <code>info</code>,{' '}
+                        <strong>Full Headless Linux CLI (<code>ganttpath</code>):</strong> <code>info</code>,{' '}
                         <code>check</code> (cycles, dangling links, deadlines, overallocations,{' '}
                         <code>--strict</code>, <code>--json</code>), <code>critical</code>, <code>tasks</code>{' '}
                         (filters &amp; search), <code>resources</code>, <code>usage</code> (Day/Week/Month CSV/JSON),{' '}
@@ -1078,7 +1078,7 @@ export function HelpPanel({
                   </div>
 
                   <p className="text-xs leading-relaxed" style={{ color: tokens.muted }}>
-                    <strong>Baseline status:</strong> GanttRight 1.3 (v1.3.0) is the current baselined production
+                    <strong>Baseline status:</strong> GanttPath 1.3 (v1.3.0) is the current baselined production
                     release and primary Linux download bundle. Future updates will ship incrementally as{' '}
                     <strong>1.3.1+</strong>. Previous archives (1.0, 1.1, 1.2.1, 1.2.2, and 1.2.3) remain preserved.
                   </p>
@@ -1089,16 +1089,16 @@ export function HelpPanel({
                     <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: tokens.accent }}>
                       Feedback
                     </div>
-                    <h3 className="text-lg font-bold">Share Your Feedback on GanttRight</h3>
+                    <h3 className="text-lg font-bold">Share Your Feedback on GanttPath</h3>
                   </div>
 
                   <p className="text-sm leading-relaxed">
-                    Thank you for trying <strong>GanttRight</strong>! Your time, real-world testing, and feedback help
+                    Thank you for trying <strong>GanttPath</strong>! Your time, real-world testing, and feedback help
                     shape every release and keep the app practical, dependable, and easy to use.
                   </p>
 
                   <p className="text-sm leading-relaxed" style={{ color: tokens.muted }}>
-                    GanttRight is a clean-room project management and Critical Path Method (CPM) scheduling workbench
+                    GanttPath is a clean-room project management and Critical Path Method (CPM) scheduling workbench
                     available on both the Web and Linux Desktop. It lets you plan WBS hierarchies, manage dependencies
                     and constraints, track baselines, level overallocated resources with grouped undo, customize the
                     Gantt view, and import/export schedules including Microsoft Project (.mpp) and MS Project XML.
@@ -1116,11 +1116,11 @@ export function HelpPanel({
                           Discussions.
                         </p>
                         <div className="text-[11px] font-mono break-all" style={{ color: tokens.accent }}>
-                          https://github.com/aagront-glitch/GanttRight/discussions/2
+                          https://github.com/aagront-glitch/GanttPath/discussions/2
                         </div>
                       </div>
                       <a
-                        href="https://github.com/aagront-glitch/GanttRight/discussions/2"
+                        href="https://github.com/aagront-glitch/GanttPath/discussions/2"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded text-white shrink-0"
@@ -1142,11 +1142,11 @@ export function HelpPanel({
                           can investigate and fix it.
                         </p>
                         <div className="text-[11px] font-mono break-all" style={{ color: tokens.accent }}>
-                          https://github.com/aagront-glitch/GanttRight/discussions/3
+                          https://github.com/aagront-glitch/GanttPath/discussions/3
                         </div>
                       </div>
                       <a
-                        href="https://github.com/aagront-glitch/GanttRight/discussions/3"
+                        href="https://github.com/aagront-glitch/GanttPath/discussions/3"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded text-white shrink-0"

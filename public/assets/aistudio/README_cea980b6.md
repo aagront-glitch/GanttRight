@@ -1,0 +1,153 @@
+# GanttPath™
+
+**Latest Production Release: GanttPath 1.3 (`v1.3.0`)** · Linux Desktop (PyQt6) & Headless CLI
+
+GanttPath is a modern, bloat-free project management and Critical Path Method (CPM) scheduling application built specifically for Linux. It gives you the scheduling tools you actually use—WBS hierarchies, dependencies with lag/lead, working-time calendars, resource leveling, baselines, and Microsoft Project `.mpp` interoperability—without Java runtimes, cloud sign-ins, telemetry, or enterprise bloat.
+
+![GanttRight 1.3 Desktop Screenshot](https://github.com/aagront-glitch/GanttRight/blob/main/public/assets/aistudio/Screenshot_GanttRight_1-3.png?raw=true)
+
+---
+
+## Why GanttPath?
+
+* **Native Linux Experience:** Built with Python 3.10+ & PyQt6 (not Java Swing), so text is sharp on High-DPI screens, Wayland works properly, and Light/Dark/Colorful themes look right at home on modern desktops.
+* **Zero-Java `.mpp` Import:** Opens modern Microsoft Project files (`.mpp` for Project 2010–365) out of the box using pure Python—no JVM or extra runtime required. Optional `mpxj` + Java adds legacy Project 98–2007 support.
+* **No Bloat, No Tracking:** Fully offline-first. No cloud account, no OneDrive integration, no telemetry, and no root/Snap/Flatpak overhead required.
+* **Scriptable Headless CLI:** Validate schedules, inspect the critical path, check overallocations, level resources, and convert `.mpp` files straight from your terminal or CI/CD pipeline.
+
+---
+
+## Key Features (v1.3.0)
+
+### Desktop App (`PyQt6`)
+* **Interactive Gantt Chart & Task Table:** Synchronized scrolling, drag-to-link dependencies, drag-and-drop bar edge resizing with live calendar-snapped tooltips, 3D rounded bars, summary brackets, milestones, and toggleable dependency arrows.
+* **Time-Phased Usage Grids:** Dedicated **Resource Usage** and **Task Usage** views with Day/Week/Month scales, Hours/Units % toggle, overallocation highlights, capacity tooltips, and CSV export.
+* **Ergonomic Editing & Undo:** Collapsible right-hand **Task Information** pane (General, Predecessors, Resources tabs) so you can edit without modal pop-up fatigue, plus single-step `Ctrl+Z` undo for entire **Resource Leveling** runs and a jump-back **Undo History** dialog.
+* **Customization & Persistence:** Light, Dark, and Colorful (green) themes; customizable fonts, bar geometry, row heights, duration units (`m`/`h`/`d`/`w`), optional WBS 0 project summary row, and drag-and-drop column reordering saved across sessions.
+* **Auto-Save & Crash Recovery:** Atomic recovery snapshots every 60 seconds when unsaved changes exist (`~/.local/share/GanttRight/recovery/`), with a Restore / Discard prompt on next launch.
+* **Multi-Baseline & Alternate Views:** Main Baseline plus Baselines 1–9 with timestamps, Network Diagram, WBS Tree, Resource Sheet, Report view, and an interactive searchable Help Center (`F1`).
+
+### Headless Linux CLI (`ganttright`)
+Runs with zero display server or PyQt6 import required—ideal for automation, scripts, and CI/CD pipelines:
+
+| Command | Description |
+| :--- | :--- |
+| `info <file> [--json]` | Project summary, span, counts, critical path IDs, overallocations, and missed deadlines. |
+| `check <file> [--strict] [--json]` | Schedule validator for circular/dangling/self links, missed deadlines, overallocations, and zero-duration tasks (exit codes: `0` pass, `1` issues, `2` error). |
+| `critical <file> [--units ...] [--json]` | Ordered critical path table. |
+| `tasks <file> [filters] [--json]` | List and filter tasks (`--critical`, `--milestones`, `--overdue`, `--incomplete`, `--summary-only`, `--search`, `--limit`). |
+| `resources <file> [--overallocated] [--json]` | Resource workload and overallocation report. |
+| `usage <file> [--mode resource\|task] [--scale day\|week\|month]` | Time-phased usage reports with `--overallocated`, `--csv [out]`, and `--json`. |
+| `level <file> [--clear] [-o out.xml \| --in-place] [--json]` | Run resource leveling or clear delays from the command line. |
+| `export <file> --format xml\|csv\|resources-csv\|usage-csv\|json` | Pipe-friendly exports to stdout or file (`-o out\|-`). |
+| `convert <input> -o <output.{xml,csv,json}>` | Convert schedules across formats (including `.mpp` → `.xml`/`.csv`/`.json`). |
+| `backends [--json]` | Check local `.mpp` import backend availability. |
+
+*(Running `ganttright` with no arguments or a bare file path launches the desktop GUI. Shorthand flags `--check`, `--info`, `--export-csv`, `--export-xml`, `--export-json`, and `--version` are also supported.)*
+
+---
+
+## Downloads
+
+* **Latest Release (v1.3.0):** [GanttRight-1.3.0-linux-amd64.zip](https://github.com/aagront-glitch/GanttRight/blob/main/linux_app/GanttRight-1.3/GanttRight-1.3.0-linux-amd64.zip) *(recommended: also attach this and the AppImage to GitHub **Releases**)*
+* **Archived Baselines:** Previous archives (`v1.2.3`, `v1.1.0`, `v1.0.0`) remain available under `linux_app/`.
+
+All Linux archives target `amd64` (`x86_64`).
+
+---
+
+## File Interoperability
+
+| Format | Import | Export | Details |
+| :--- | :---: | :---: | :--- |
+| **Microsoft Project (`.mpp`)** | Yes | — | Native zero-Java MPP14+ reader (Project 2010–365). Optional `mpxj` + Java JRE adds legacy Project 98–2007 support. |
+| **MS Project XML (`mspdi_pj12.xsd`)** | Yes | Yes | MS Project 2007 XML schema (`SaveVersion=12`, baselines 0–9, holiday exceptions, ISO-8601 durations). |
+| **Legacy MPX (`.mpx`)** | Yes | — | Text-delimited records 30, 50, 70, and 75. |
+| **CSV (`.csv`)** | — | Yes | Exports all populated Task Sheet columns (RFC-4180 escaped, honors configured duration units). |
+| **PDF (`.pdf`)** | — | Yes | Rendered via Qt `QPrinter`. |
+
+---
+
+## Quick Start (Ubuntu / Debian)
+
+```bash
+# One-time system libraries (GUI only; CLI runs with plain Python 3.10+)
+sudo apt install -y python3-venv python3-pip libxcb-cursor0 libgl1 libxkbcommon-x11-0
+
+# Optional: legacy Project 98–2007 binary .mpp support
+sudo apt install -y default-jre-headless
+
+cd linux_app/GanttRight-1.3
+chmod +x run.sh ganttright packaging/build_appimage.sh
+
+# Try the headless CLI on the bundled sample schedule
+./ganttright info samples/sample_schedule.xml
+./ganttright check samples/sample_schedule.xml
+
+# Launch the desktop GUI
+./run.sh
+```
+
+You can also pass a file directly: `./run.sh path/to/schedule.xml`
+
+### Building a Standalone AppImage
+
+```bash
+cd linux_app/GanttRight-1.3
+chmod +x packaging/build_appimage.sh
+./packaging/build_appimage.sh
+```
+
+This runs the 46-test suite, creates a PyInstaller bundle, downloads `appimagetool` if needed, and outputs `GanttRight-1.3.0-<arch>.AppImage` alongside a `.sha256` checksum.
+
+### Running Tests
+
+```bash
+cd linux_app/GanttRight-1.3
+python3 -m unittest discover -s tests -v
+```
+
+---
+
+## Repository Layout
+
+```text
+GanttRight/
+├── linux_app/
+│   ├── GanttRight-1.3/          # Latest production release (v1.3.0, Desktop + CLI)
+│   │   ├── ganttcraft/          # cli.py, core/, io/, ui/
+│   │   ├── ganttright           # Headless CLI launcher
+│   │   ├── packaging/           # AppImage builder, .desktop, AppStream XML
+│   │   ├── samples/             # Bundled sample_schedule.xml
+│   │   ├── tests/               # 46 unit & regression tests
+│   │   └── run.sh               # Virtualenv setup & GUI launcher
+│   └── ...                      # Archived baseline releases (v1.0.0 – v1.2.3)
+└── src/                         # Internal React + TypeScript companion workbench
+```
+
+*(Note: A React + TypeScript companion workbench lives in `src/` for internal development and testing. The public, supported release is the native Linux desktop app and CLI.)*
+
+---
+
+## Roadmap
+
+### Planned for 1.3.1+
+* Custom columns and custom fields for tasks
+* Crisp PNG / SVG Gantt chart export for Slack, email, wikis, and slides
+* Quick Task Search & Filter Bar (`Ctrl+F`)
+* Optional baseline variance / "Slipped vs. Baseline" indicator & filter
+* Native `.deb` packaging with MIME type associations
+
+### Explicitly Out of Scope
+To keep GanttRight fast and focused, the following are intentionally deprioritized:
+* **EVMS (BCWS / BCWP / ACWP) & S-curves:** Better served by dedicated earned-value management tools.
+* **Multi-page plotted Gantt printing:** Prioritized below PNG/SVG export, XML, CSV, and basic PDF sharing.
+
+---
+
+## Legal & Clean-Room Attribution
+
+* Contains **no Microsoft code, icons, fonts, trademarks, cloud sign-in, OneDrive integration, or telemetry**.
+* The scheduling engine is a clean-room re-implementation inspired by the documented behavior of [ProjectLibre](https://github.com/ProjectLibre/ProjectLibre).
+* Native desktop MPP14+ parsing (`ganttcraft/io/mpp14.py`) adapts binary layout rules from `mpp-reader-js` (LGPL-3.0).
+* Desktop icons are procedurally generated with `QPainter` in `ganttcraft/ui/icons.py`.
