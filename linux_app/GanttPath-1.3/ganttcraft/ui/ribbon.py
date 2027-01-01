@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ..core.i18n import t, tr_command, tr_group, tr_tab
 from ..core.timephased import TimeScale, date_format_options, resolve_date_format
 from ..io.config_store import RibbonConfig, RibbonGroupConfig, RibbonTabConfig
 from .icons import make_icon
@@ -146,7 +147,7 @@ class QuickAccessToolbar(QFrame):
             btn.setIcon(make_icon(cid, icon_color, 18))
             btn.setIconSize(QSize(15, 15))
             btn.setFixedSize(28, 26)
-            btn.setToolTip(COMMAND_LABELS.get(cid, cid))
+            btn.setToolTip(tr_command(cid, COMMAND_LABELS.get(cid, cid)))
             btn.clicked.connect(lambda _=False, cmd=cid: self.command_triggered.emit(cmd))
             self._left_layout.addWidget(btn)
 
@@ -155,9 +156,9 @@ class QuickAccessToolbar(QFrame):
         menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         menu_btn.setText("▾")
         menu_btn.setFixedSize(22, 26)
-        menu_btn.setToolTip("Customize Quick Access Toolbar")
+        menu_btn.setToolTip(t("ribbon.customize_qat", "Customize Quick Access Toolbar"))
         menu = QMenu(menu_btn)
-        customize_action = QAction("Customize Ribbon & Toolbar...", menu)
+        customize_action = QAction(t("ribbon.customize_ribbon_toolbar", "Customize Ribbon & Toolbar..."), menu)
         customize_action.triggered.connect(self.customize_requested.emit)
         menu.addAction(customize_action)
         menu_btn.setMenu(menu)
@@ -257,9 +258,9 @@ class FluentRibbon(QFrame):
         """Enable Table Columns only on views that contain a table."""
         self._table_columns_enabled = bool(enabled)
         tip = (
-            COMMAND_LABELS.get("table_columns", "Table Columns")
+            tr_command("table_columns", COMMAND_LABELS.get("table_columns", "Table Columns"))
             if self._table_columns_enabled
-            else "Available only in views containing a table"
+            else t("ribbon.table_only_tip", "Available only in views containing a table")
         )
         for btn in self._cmd_buttons.get("table_columns", []):
             btn.setEnabled(self._table_columns_enabled)
@@ -284,7 +285,8 @@ class FluentRibbon(QFrame):
             if item.widget():
                 item.widget().deleteLater()
 
-        file_btn = QPushButton("File [F]" if self._keytips_visible else "File")
+        file_lbl = t("ribbon.file", "File")
+        file_btn = QPushButton(f"{file_lbl} [F]" if self._keytips_visible else file_lbl)
         file_btn.setObjectName("fileTabBtn")
         file_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -296,7 +298,8 @@ class FluentRibbon(QFrame):
             self._active_tab_id = visible_tabs[0].tab_id
 
         for tab in visible_tabs:
-            label = f"{tab.label} [{tab.keytip}]" if self._keytips_visible else tab.label
+            tab_text = tr_tab(tab.tab_id, tab.label)
+            label = f"{tab_text} [{tab.keytip}]" if self._keytips_visible else tab_text
             btn = QPushButton(label)
             btn.setObjectName("ribbonTabBtn")
             btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
@@ -314,7 +317,9 @@ class FluentRibbon(QFrame):
         collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         collapse_btn.setText("▾" if config.collapsed else "▴")
         collapse_btn.setFixedSize(26, 24)
-        collapse_btn.setToolTip("Expand ribbon" if config.collapsed else "Collapse ribbon")
+        collapse_btn.setToolTip(
+            t("ribbon.expand", "Expand ribbon") if config.collapsed else t("ribbon.collapse", "Collapse ribbon")
+        )
         collapse_btn.clicked.connect(self._toggle_collapse)
         self.tab_layout.addWidget(collapse_btn, 0)
 
@@ -382,14 +387,14 @@ class FluentRibbon(QFrame):
             form.setVerticalSpacing(4)
             form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-            lbl_by = QLabel("View by:")
+            lbl_by = QLabel(t("ribbon.view_by", "View by:"))
             lbl_by.setStyleSheet("background: transparent; font-size: 13px;")
             scale_combo = QComboBox()
             scale_combo.setMinimumWidth(134)
             scale_combo.setFixedHeight(26)
-            scale_combo.addItem("Days", TimeScale.DAY.value)
-            scale_combo.addItem("Weeks", TimeScale.WEEK.value)
-            scale_combo.addItem("Months", TimeScale.MONTH.value)
+            scale_combo.addItem(t("ribbon.days", "Days"), TimeScale.DAY.value)
+            scale_combo.addItem(t("ribbon.weeks", "Weeks"), TimeScale.WEEK.value)
+            scale_combo.addItem(t("ribbon.months", "Months"), TimeScale.MONTH.value)
             cur_scale_idx = scale_combo.findData(self._usage_timescale)
             if cur_scale_idx >= 0:
                 scale_combo.setCurrentIndex(cur_scale_idx)
@@ -402,7 +407,7 @@ class FluentRibbon(QFrame):
             scale_combo.currentIndexChanged.connect(_on_ribbon_scale_change)
             form.addRow(lbl_by, scale_combo)
 
-            lbl_fmt = QLabel("Date format:")
+            lbl_fmt = QLabel(t("ribbon.date_format", "Date format:"))
             lbl_fmt.setStyleSheet("background: transparent; font-size: 13px;")
             fmt_combo = QComboBox()
             fmt_combo.setMinimumWidth(134)
@@ -428,7 +433,7 @@ class FluentRibbon(QFrame):
             footer = QHBoxLayout()
             footer.setContentsMargins(0, 0, 0, 0)
             footer.setSpacing(2)
-            caption = QLabel(group.label)
+            caption = QLabel(tr_group(group.group_id, group.label))
             caption.setObjectName("groupCaption")
             caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
             footer.addWidget(caption, 1)
@@ -445,24 +450,25 @@ class FluentRibbon(QFrame):
                 btn.setCheckable(True)
                 btn.setChecked(checked)
             icon_clr = self.accent_color if checked else self.icon_color
+            cmd_text = tr_command(cmd_id, COMMAND_LABELS.get(cmd_id, cmd_id))
             if large:
                 btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
                 btn.setIcon(make_icon(cmd_id, icon_clr, 22))
                 btn.setIconSize(QSize(20, 20))
-                btn.setText(COMMAND_LABELS.get(cmd_id, cmd_id))
+                btn.setText(cmd_text)
                 btn.setMinimumWidth(52)
                 btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
             else:
                 btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
                 btn.setIcon(make_icon(cmd_id, icon_clr, 16))
                 btn.setIconSize(QSize(14, 14))
-                btn.setText(COMMAND_LABELS.get(cmd_id, cmd_id))
+                btn.setText(cmd_text)
                 btn.setFixedHeight(24)
                 btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-            btn.setToolTip(COMMAND_LABELS.get(cmd_id, cmd_id))
+            btn.setToolTip(cmd_text)
             if cmd_id == "table_columns" and not self._table_columns_enabled:
                 btn.setEnabled(False)
-                btn.setToolTip("Available only in views containing a table")
+                btn.setToolTip(t("ribbon.table_only_tip", "Available only in views containing a table"))
             btn.clicked.connect(lambda _=False, c=cmd_id: self.command_triggered.emit(c))
             self._cmd_buttons.setdefault(cmd_id, []).append(btn)
             return btn
@@ -502,7 +508,8 @@ class FluentRibbon(QFrame):
             spacer.setFixedWidth(14)
             spacer.setStyleSheet("background: transparent;")
             footer.addWidget(spacer)
-        caption = QLabel(group.label)
+        grp_title = tr_group(group.group_id, group.label)
+        caption = QLabel(grp_title)
         caption.setObjectName("groupCaption")
         caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
         footer.addWidget(caption, 1)
@@ -513,7 +520,7 @@ class FluentRibbon(QFrame):
             launcher.setCursor(Qt.CursorShape.PointingHandCursor)
             launcher.setText("↘")
             launcher.setFixedSize(14, 14)
-            launcher.setToolTip(f"Open {group.label} settings")
+            launcher.setToolTip(t("ribbon.open_group_settings", "Open {group} settings", group=grp_title))
             cmd = group.dialog_launcher
             launcher.clicked.connect(lambda _=False, c=cmd: self.command_triggered.emit(c))
             footer.addWidget(launcher)

@@ -23,3 +23,6 @@ ganttcraft = "ganttcraft.main:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["ganttcraft*"]
+
+[tool.setuptools.package-data]
+ganttcraft = ["locales/*.json"]

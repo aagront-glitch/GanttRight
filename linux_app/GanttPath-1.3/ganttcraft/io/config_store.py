@@ -194,6 +194,7 @@ def normalize_usage_left_col_order(order: List[str]) -> List[str]:
 @dataclass
 class AppConfig:
     theme: str = "colorful"  # "light" | "dark" | "colorful"
+    language: str = "auto"  # "auto" | "en" | "de" | "es" | "zh_CN" | "ja" | "pt_BR" | "fr" | "ko" | user pack
     accent_color: str = "#1D6F42"
     window_width: int = 1360
     window_height: int = 860
@@ -693,6 +694,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         )
         return AppConfig(
             theme=raw.get("theme", "light"),
+            language=str(raw.get("language", "auto")).strip() or "auto",
             accent_color=raw.get("accent_color", "#0F6CBD"),
             window_width=int(raw.get("window_width", 1360)),
             window_height=int(raw.get("window_height", 860)),

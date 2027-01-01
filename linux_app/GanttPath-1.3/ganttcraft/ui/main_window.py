@@ -75,6 +75,7 @@ from ..core.custom_fields import (
     evaluate_and_format_custom_field,
     evaluate_summary_rollup,
 )
+from ..core.i18n import set_language, t, tr_column
 from ..io.config_store import (
     COLUMN_LABELS,
     DEFAULT_RESOURCE_COL_ORDER,
@@ -797,9 +798,9 @@ class MainWindow(QMainWindow):
         cols = self._active_columns()
         cf_map = {cf.column_id: cf for cf in self.project.custom_fields}
         headers = [
-            f"Dur ({duration_unit_suffix(fs.duration_unit)})"
+            t("col.dur_header", "Dur ({unit})", unit=duration_unit_suffix(fs.duration_unit))
             if c == "duration"
-            else (cf_map[c].name if c in cf_map else COLUMN_LABELS.get(c, c))
+            else (cf_map[c].name if c in cf_map else tr_column(c, COLUMN_LABELS.get(c, c)))
             for c in cols
         ]
         self._updating_table = True
@@ -933,11 +934,11 @@ class MainWindow(QMainWindow):
 
         res_cols = self._active_resource_columns()
         res_labels = {
-            "name": "Name",
-            "type": "Type",
-            "maxUnits": "Max Units",
-            "standardRate": "Std Rate",
-            "group": "Group",
+            "name": t("res.name", "Name"),
+            "type": t("res.type", "Type"),
+            "maxUnits": t("res.max_units", "Max Units"),
+            "standardRate": t("res.std_rate", "Std Rate"),
+            "group": t("res.group", "Group"),
         }
         self._resizing_res_cols = True
         try:
@@ -1565,11 +1566,16 @@ class MainWindow(QMainWindow):
     def open_options(self) -> None:
         dialog = OptionsDialog(self.config, self, on_open_recovery=self._open_recovery_browser)
         if dialog.exec():
+            prev_lang = self.config.language
             self.config = dialog.config
             save_config(self.config)
+            if self.config.language != prev_lang:
+                set_language(self.config.language)
             self._configure_autosave_timer()
             self._sync_autosave_status_label()
             self._apply_theme()
+            if self.config.language != prev_lang:
+                self.refresh_all()
 
     def _rename_project(self, new_title: str) -> None:
         self.project.title = new_title

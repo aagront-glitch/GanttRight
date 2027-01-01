@@ -28,7 +28,16 @@ from .core.timephased import (
     export_usage_csv,
     format_hours,
 )
-from .io.config_store import FileSettingsConfig, format_duration_minutes
+from .core.i18n import (
+    available_languages,
+    get_language,
+    install_language_pack,
+    is_valid_language_setting,
+    set_language,
+    t,
+    user_locales_dir,
+)
+from .io.config_store import FileSettingsConfig, format_duration_minutes, load_config, save_config
 from .io.csv_export import export_resources_csv, export_tasks_csv
 from .io.mpp import get_mpp_backend_status, import_mpp_file
 from .io.mpx import import_mpx_text
@@ -46,6 +55,7 @@ CLI_SUBCOMMANDS = frozenset(
         "export",
         "convert",
         "backends",
+        "lang",
         "gui",
     }
 )
@@ -67,11 +77,34 @@ HEADLESS_FLAGS = frozenset(
 SUPPORTED_EXTENSIONS = (".xml", ".mpp", ".mpx")
 
 
+def _extract_lang_flag(argv: Sequence[str]) -> tuple[Optional[str], List[str]]:
+    """Strip `--lang <code>` or `--lang=<code>` anywhere in argv."""
+    lang: Optional[str] = None
+    cleaned: List[str] = []
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--lang" and i + 1 < len(argv):
+            lang = argv[i + 1]
+            i += 2
+            continue
+        if tok.startswith("--lang="):
+            lang = tok.split("=", 1)[1]
+            i += 1
+            continue
+        cleaned.append(tok)
+        i += 1
+    return lang, cleaned
+
+
 def should_run_cli(argv: Sequence[str]) -> bool:
     """Return True when argv targets the headless CLI instead of the desktop GUI."""
     if not argv:
         return False
-    first = argv[0]
+    _, cleaned = _extract_lang_flag(argv)
+    if not cleaned:
+        return False
+    first = cleaned[0]
     if first in CLI_SUBCOMMANDS and first != "gui":
         return True
     if first in HEADLESS_FLAGS:
@@ -405,22 +438,46 @@ def _cmd_info(args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> int:
         return 0
 
     lines = [
-        f"Project:       {payload['title']}",
-        f"File:          {payload['file']}",
-        f"Schedule Span: {payload['start']}  ->  {payload['finish']}",
-        f"Calendar:      {payload['hours_per_day']}h/day",
-        f"Tasks:         {payload['tasks_total']} total ({payload['tasks_leaf']} leaf, {payload['tasks_summary']} summary, {payload['milestones']} milestones)",
-        f"Resources:     {payload['resources']} ({payload['assignments']} assignments, {payload['total_work_hours']:.2f}h work)",
-        f"Critical Path: {payload['critical_task_count']} leaf task(s)" + (f" [IDs: {', '.join(map(str, payload['critical_task_ids']))}]" if payload['critical_task_ids'] else ""),
-        f"Overallocs:    {payload['overallocation_slots']} day-slot(s) across {len(overalloc_resources)} resource(s)",
-        f"Deadlines:     {payload['missed_deadlines']} missed",
+        f"{t('cli.project', 'Project') + ':':<15}{payload['title']}",
+        f"{t('cli.file', 'File') + ':':<15}{payload['file']}",
+        f"{t('cli.span', 'Schedule Span') + ':':<15}{payload['start']}  ->  {payload['finish']}",
+        f"{t('cli.calendar', 'Calendar') + ':':<15}{payload['hours_per_day']}h/day",
+        f"{t('cli.tasks', 'Tasks') + ':':<15}"
+        + t(
+            "cli.tasks_val",
+            "{total} total ({leaf} leaf, {summary} summary, {milestones} milestones)",
+            total=payload["tasks_total"],
+            leaf=payload["tasks_leaf"],
+            summary=payload["tasks_summary"],
+            milestones=payload["milestones"],
+        ),
+        f"{t('cli.resources', 'Resources') + ':':<15}"
+        + t(
+            "cli.resources_val",
+            "{count} ({assignments} assignments, {hours:.2f}h work)",
+            count=payload["resources"],
+            assignments=payload["assignments"],
+            hours=payload["total_work_hours"],
+        ),
+        f"{t('cli.critical_path', 'Critical Path') + ':':<15}"
+        + t("cli.critical_val", "{count} leaf task(s)", count=payload["critical_task_count"])
+        + (f" [IDs: {', '.join(map(str, payload['critical_task_ids']))}]" if payload["critical_task_ids"] else ""),
+        f"{t('cli.overallocs', 'Overallocs') + ':':<15}"
+        + t(
+            "cli.overallocs_val",
+            "{slots} day-slot(s) across {res} resource(s)",
+            slots=payload["overallocation_slots"],
+            res=len(overalloc_resources),
+        ),
+        f"{t('cli.deadlines', 'Deadlines') + ':':<15}"
+        + t("cli.deadlines_val", "{count} missed", count=payload["missed_deadlines"]),
     ]
     if payload["cycle_detected"]:
-        lines.append("Status:        ERROR (circular dependency detected)")
+        lines.append(f"{t('cli.status', 'Status') + ':':<15}{t('cli.status_error', 'ERROR (circular dependency detected)')}")
     elif payload["missed_deadlines"] or payload["overallocation_slots"]:
-        lines.append("Status:        WARN (review missed deadlines or overallocations)")
+        lines.append(f"{t('cli.status', 'Status') + ':':<15}{t('cli.status_warn', 'WARN (review missed deadlines or overallocations)')}")
     else:
-        lines.append("Status:        OK")
+        lines.append(f"{t('cli.status', 'Status') + ':':<15}{t('cli.status_ok', 'OK')}")
     stdout.write("\n".join(lines) + "\n")
     return 0
 
@@ -435,22 +492,20 @@ def _cmd_check(args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> int:
         stdout.write(json.dumps(report, indent=2) + "\n")
         return 1 if failed else 0
 
-    stdout.write(f"Checking: {report['title']} ({args.file})\n")
-    stdout.write(f"Span:     {report['start']} -> {report['finish']}\n")
+    stdout.write(f"{t('cli.checking', 'Checking')}: {report['title']} ({args.file})\n")
+    stdout.write(f"{t('cli.span_short', 'Span')}:     {report['start']} -> {report['finish']}\n")
     for err in report["errors"]:
         stdout.write(f"  [ERROR] {err}\n")
     for warn in report["warnings"]:
         stdout.write(f"  [WARN]  {warn}\n")
 
     if not report["errors"] and not report["warnings"]:
-        stdout.write("Result:   OK (no errors or warnings)\n")
+        stdout.write(f"{t('cli.check_pass', 'PASS: no issues found.')}\n")
     elif not failed:
-        stdout.write(
-            f"Result:   PASS with {len(report['warnings'])} warning(s) (use --strict to fail on warnings)\n"
-        )
+        stdout.write(f"{t('cli.check_warn', 'PASS with {warnings} warning(s).', warnings=len(report['warnings']))}\n")
     else:
         stdout.write(
-            f"Result:   FAIL ({len(report['errors'])} error(s), {len(report['warnings'])} warning(s))\n"
+            f"{t('cli.check_fail', 'FAIL: {errors} error(s), {warnings} warning(s).', errors=len(report['errors']), warnings=len(report['warnings']))}\n"
         )
     return 1 if failed else 0
 
@@ -768,7 +823,17 @@ def _cmd_convert(args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> in
         overallocated=False,
     )
     _write_output(rendered, str(out), stdout)
-    stdout.write(f"Converted {args.file} -> {out} ({fmt.upper()}, {len(project.tasks)} tasks)\n")
+    stdout.write(
+        t(
+            "cli.converted",
+            "Converted {src} -> {dst} ({fmt}, {count} tasks)",
+            src=args.file,
+            dst=out,
+            fmt=fmt.upper(),
+            count=len(project.tasks),
+        )
+        + "\n"
+    )
     return 0
 
 
@@ -787,10 +852,85 @@ def _cmd_backends(args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> i
     if args.json:
         stdout.write(json.dumps(payload, indent=2) + "\n")
         return 0
-    stdout.write(f"MPP14+ (Project 2010-365): {'available (native Python)' if st.builtin_mpp14_ready else 'unavailable'}\n")
-    stdout.write(f"Legacy MPP (Project 98-2007): {'available (MPXJ + Java)' if st.full_mpp_ready else 'optional (install mpxj + JRE)'}\n")
-    stdout.write(f"Summary: {summary}\n")
+    stdout.write(
+        f"{t('cli.mpp14_label', 'MPP14+ (Project 2010-365)')}: "
+        f"{t('cli.available_native', 'available (native Python)') if st.builtin_mpp14_ready else t('cli.unavailable', 'unavailable')}\n"
+    )
+    stdout.write(
+        f"{t('cli.mpp_legacy_label', 'Legacy MPP (Project 98-2007)')}: "
+        f"{t('cli.available_mpxj', 'available (MPXJ + Java)') if st.full_mpp_ready else t('cli.optional_mpxj', 'optional (install mpxj + JRE)')}\n"
+    )
+    stdout.write(f"{t('cli.summary', 'Summary')}: {summary}\n")
     return 0
+
+
+def _cmd_lang(args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> int:
+    action = args.lang_action or "list"
+    if action == "list":
+        langs = available_languages()
+        active = get_language()
+        if args.json:
+            stdout.write(
+                json.dumps(
+                    {
+                        "active": active,
+                        "configured": load_config().language,
+                        "user_locales_dir": str(user_locales_dir(create=False)),
+                        "languages": langs,
+                    },
+                    indent=2,
+                )
+                + "\n"
+            )
+            return 0
+        stdout.write(t("cli.lang_header", "Available languages (active: {active}):", active=active) + "\n")
+        for entry in langs:
+            src_lbl = (
+                t("cli.lang_builtin", "built-in")
+                if entry["source"] == "builtin"
+                else t("cli.lang_user", "user pack")
+            )
+            mark = f" [{t('cli.lang_active', 'active')}]" if entry["code"] == active else ""
+            stdout.write(f"  {entry['code']:<8} {entry['native_name']} ({entry['english_name']}) — {src_lbl}{mark}\n")
+        stdout.write(t("cli.lang_dir", "Custom packs folder: {path}", path=user_locales_dir(create=False)) + "\n")
+        return 0
+
+    if action == "set":
+        raw_code = str(args.code or "").strip()
+        if not is_valid_language_setting(raw_code):
+            stderr.write(
+                t(
+                    "cli.lang_unknown",
+                    "Unsupported language code '{code}'. Run `ganttpath lang list` to see available codes.",
+                    code=raw_code,
+                )
+                + "\n"
+            )
+            return 2
+        cfg = load_config()
+        cfg.language = "auto" if raw_code.lower() in ("auto", "system", "default") else raw_code
+        save_config(cfg)
+        active = set_language(cfg.language)
+        stdout.write(
+            t(
+                "cli.lang_set_ok",
+                "Default language saved as '{setting}' (active: {active}).",
+                setting=cfg.language,
+                active=active,
+            )
+            + "\n"
+        )
+        return 0
+
+    if action == "install":
+        code, dest = install_language_pack(args.file, code=args.code)
+        stdout.write(
+            t("cli.lang_install_ok", "Installed language pack '{code}' to {path}.", code=code, path=dest) + "\n"
+        )
+        return 0
+
+    stderr.write(f"Unknown lang action: {action}\n")
+    return 2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -889,6 +1029,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_back = sub.add_parser("backends", help="Report local .mpp import backend availability.")
     p_back.add_argument("--json", action="store_true", help="Output JSON.")
 
+    # lang
+    p_lang = sub.add_parser("lang", help="List built-in languages, set default language, or install a custom JSON pack.")
+    lang_sub = p_lang.add_subparsers(dest="lang_action")
+    p_lang_list = lang_sub.add_parser("list", help="List available built-in and custom languages.")
+    p_lang_list.add_argument("--json", action="store_true", help="Output JSON.")
+    p_lang_set = lang_sub.add_parser("set", help="Persist the default language (auto, en, de, es, zh_CN, ja, pt_BR, fr, ko).")
+    p_lang_set.add_argument("code", help="Language code or 'auto'.")
+    p_lang_inst = lang_sub.add_parser("install", help="Install a custom JSON language pack into ~/.config/ganttcraft/locales/.")
+    p_lang_inst.add_argument("file", help="Path to a valid JSON translation file.")
+    p_lang_inst.add_argument("--code", help="Override target language code (defaults to filename or meta.code).")
+    p_lang.add_argument("--json", action="store_true", help="Output JSON when listing languages.")
+
     return parser
 
 
@@ -901,7 +1053,12 @@ def run_cli(
     out = stdout if stdout is not None else sys.stdout
     err = stderr if stderr is not None else sys.stderr
     raw_args = list(sys.argv[1:] if argv is None else argv)
-    norm_args = _normalize_legacy_flags(raw_args)
+    lang_override, stripped_args = _extract_lang_flag(raw_args)
+    if lang_override:
+        set_language(lang_override)
+    else:
+        set_language(load_config().language)
+    norm_args = _normalize_legacy_flags(stripped_args)
 
     parser = build_parser()
     try:
@@ -920,6 +1077,7 @@ def run_cli(
         "export": _cmd_export,
         "convert": _cmd_convert,
         "backends": _cmd_backends,
+        "lang": _cmd_lang,
     }
     handler = handlers.get(args.command)
     if handler is None:

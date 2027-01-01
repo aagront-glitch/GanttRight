@@ -20,6 +20,7 @@ GanttPath is a modern, bloat-free project management and Critical Path Method (C
 ## Key Features (v1.3.0)
 
 ### Desktop App (`PyQt6`)
+* **Multi-Language Support (8 Built-In Languages):** Built right in with no download or separate install required: **English (`en`)**, **German (`de`)**, **Spanish (`es`)**, **Simplified Chinese (`zh_CN`)**, **Japanese (`ja`)**, **Brazilian Portuguese (`pt_BR`)**, **French (`fr`)**, and **Korean (`ko`)**. Auto-detects your Linux system language on first launch, and can be switched anytime in **File → Options → Language** or via the CLI (`--lang` / `ganttpath lang`).
 * **Interactive Gantt Chart & Task Table:** Synchronized scrolling, drag-to-link dependencies, drag-and-drop bar edge resizing with live calendar-snapped tooltips, 3D rounded bars, summary brackets, milestones, and toggleable dependency arrows.
 * **Task Custom Fields (Up to 30 per Project, Tasks Only):** Open **Project → Properties → Custom Fields** to create up to 30 custom task columns (`Date`, `Duration`, `Text`, `Flag`, or `Number`) with format-restricted name validation, a **Summary Rows** rollup pull-down (defaulting to `None (Blank)`, plus `Compute Using Formula`, `Sum`, `Average`, `Minimum`, `Maximum`, `Count`, `Any Yes`, and `All Yes`), and a safe zero-`eval` formula editor supporting Microsoft Project custom field functions with an optional leading `=`.
 * **Time-Phased Usage Grids:** Dedicated **Resource Usage** and **Task Usage** views with Day/Week/Month scales, Hours/Units % toggle, overallocation highlights, capacity tooltips, and CSV export.
@@ -43,8 +44,9 @@ Runs with zero display server or PyQt6 import required—ideal for automation, s
 | `export <file> --format xml\|csv\|resources-csv\|usage-csv\|json` | Pipe-friendly exports to stdout or file (`-o out\|-`). |
 | `convert <input> -o <output.{xml,csv,json}>` | Convert schedules across formats (including `.mpp` → `.xml`/`.csv`/`.json`). |
 | `backends [--json]` | Check local `.mpp` import backend availability. |
+| `lang [list\|set\|install]` | List built-in/custom languages, persist the default language (`auto` or code), or install a custom JSON pack. |
 
-*(Running `ganttpath` with no arguments or a bare file path launches the desktop GUI. Shorthand flags `--check`, `--info`, `--export-csv`, `--export-xml`, `--export-json`, and `--version` are also supported.)*
+*(Running `ganttpath` with no arguments or a bare file path launches the desktop GUI. Global flag `--lang <code>` overrides language for a single run, e.g. `./ganttpath --lang es info samples/sample_schedule.xml`. Shorthand flags `--check`, `--info`, `--export-csv`, `--export-xml`, `--export-json`, and `--version` are also supported.)*
 
 ---
 
@@ -54,6 +56,35 @@ Runs with zero display server or PyQt6 import required—ideal for automation, s
 * **Archived Baselines:** Previous archives (`v1.2.3`, `v1.1.0`, `v1.0.0`) remain available under `linux_app/`.
 
 All Linux archives target `amd64` (`x86_64`).
+
+---
+
+## Languages & Localization (No Extra Install Required)
+
+All **8 languages** are bundled inside both the `.zip` archive and the AppImage—they work **100% offline** with no separate download or installer step:
+
+| Code | Language | Native Name |
+| :--- | :--- | :--- |
+| `en` | English *(default / fallback)* | English |
+| `de` | German | Deutsch |
+| `es` | Spanish | Español |
+| `zh_CN` | Simplified Chinese | 简体中文 |
+| `ja` | Japanese | 日本語 |
+| `pt_BR` | Brazilian Portuguese | Português (Brasil) |
+| `fr` | French | Français |
+| `ko` | Korean | 한국어 |
+
+**How to switch languages:**
+* **Automatic (default):** GanttPath reads your Linux system locale (`GANTTPATH_LANG`, `LC_ALL`, `LC_MESSAGES`, or `LANG`) on launch.
+* **Desktop GUI:** Open **File → Options → General & Theme → Language**, select a language (or **Auto-detect**), and click **OK**. Changes apply immediately and are saved to `~/.config/ganttcraft/config.json`.
+* **Headless CLI:**
+  ```bash
+  ./ganttpath lang list                                 # Show all languages & active setting
+  ./ganttpath lang set es                               # Save Spanish as default for CLI & GUI
+  ./ganttpath --lang de info samples/sample_schedule.xml  # One-off override (keeps JSON keys English)
+  ./ganttpath lang set auto                             # Return to system auto-detection
+  ```
+* **Optional custom/community packs:** Drop any `<code>.json` catalog into `~/.config/ganttcraft/locales/` or install it with `./ganttpath lang install path/to/it.json`. Missing keys automatically fall back to English. *(XML tags, formula function names like `IIf`/`ProjDateDiff`, CLI commands, and `--json` keys stay in English so project files and scripts remain portable worldwide.)*
 
 ---
 
@@ -99,7 +130,7 @@ chmod +x packaging/build_appimage.sh
 ./packaging/build_appimage.sh
 ```
 
-This runs the 57-test suite, creates a PyInstaller bundle, downloads `appimagetool` if needed, and outputs `GanttPath-1.3.0-<arch>.AppImage` alongside a `.sha256` checksum.
+This runs the 63-test suite, creates a PyInstaller bundle, downloads `appimagetool` if needed, and outputs `GanttPath-1.3.0-<arch>.AppImage` alongside a `.sha256` checksum.
 
 ### Running Tests
 
@@ -116,11 +147,11 @@ python3 -m unittest discover -s tests -v
 GanttPath/
 ├── linux_app/
 │   ├── GanttPath-1.3/           # Latest production release (v1.3.0, Desktop + CLI)
-│   │   ├── ganttcraft/          # cli.py, core/ (incl. custom_fields.py), io/, ui/
+│   │   ├── ganttcraft/          # cli.py, core/ (incl. custom_fields.py, i18n.py), io/, ui/, locales/
 │   │   ├── ganttpath            # Headless CLI launcher
 │   │   ├── packaging/           # AppImage builder, .desktop, AppStream XML, release notes
 │   │   ├── samples/             # Bundled sample_schedule.xml
-│   │   ├── tests/               # 57 unit & regression tests (incl. test_cli.py, test_custom_fields.py)
+│   │   ├── tests/               # 63 unit & regression tests (incl. test_cli.py, test_custom_fields.py, test_i18n.py)
 │   │   └── run.sh               # Virtualenv setup & GUI launcher
 │   └── ...                      # Archived baseline releases (v1.0.0 – v1.2.3)
 └── src/                         # Internal React + TypeScript companion workbench

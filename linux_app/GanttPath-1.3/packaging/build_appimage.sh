@@ -46,6 +46,7 @@ EOF
   --hidden-import "PyQt6.QtPrintSupport" \
   --add-data "${ROOT_DIR}/assets:assets" \
   --add-data "${ROOT_DIR}/samples:samples" \
+  --add-data "${ROOT_DIR}/ganttcraft/locales:locales" \
   "${ENTRY_SCRIPT}"
 
 echo "4/5 Assembling AppDir with desktop entry, icon, and AppStream metainfo..."

@@ -20,14 +20,43 @@ def _resolve_icon_path() -> Path:
     return Path(__file__).resolve().parent.parent / "assets" / f"{APP_ID}.svg"
 
 
+def _extract_gui_lang(argv: list[str]) -> tuple[str | None, list[str]]:
+    lang: str | None = None
+    cleaned: list[str] = []
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--lang" and i + 1 < len(argv):
+            lang = argv[i + 1]
+            i += 2
+            continue
+        if tok.startswith("--lang="):
+            lang = tok.split("=", 1)[1]
+            i += 1
+            continue
+        cleaned.append(tok)
+        i += 1
+    return lang, cleaned
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if should_run_cli(raw_argv):
         return run_cli(raw_argv)
 
+    lang_override, raw_argv = _extract_gui_lang(raw_argv)
+
     # Allow explicit `ganttpath gui [file]`
     if raw_argv and raw_argv[0] == "gui":
         raw_argv = raw_argv[1:]
+
+    from .core.i18n import set_language
+    from .io.config_store import load_config
+
+    if lang_override:
+        set_language(lang_override)
+    else:
+        set_language(load_config().language)
 
     from PyQt6.QtCore import Qt, QTimer
     from PyQt6.QtGui import QIcon

@@ -11,7 +11,12 @@
 - **Headless Linux CLI (`ganttpath`, `ganttcraft/cli.py`):**
   - Zero display server or PyQt6 import required for supported commands: `info`, `check` (`--strict`, `--json`, exit codes `0`/`1`/`2`), `critical`, `tasks`, `resources`, `usage`, `level`, `export`, `convert`, `backends`, and shorthand flags (`--check`, `--info`, `--export-*`, `--version`).
   - Running with no arguments or a bare project path launches the desktop GUI.
-- **Verification:** `57/57` unit & regression tests passing (including `tests/test_cli.py` and `tests/test_custom_fields.py`).
+- **Built-In Multi-Language Localization — 8 Languages (`ganttcraft/core/i18n.py`, `ganttcraft/locales/*.json`):**
+  - Bundled offline inside both the `.zip` and AppImage (no extra download/install needed): **English (`en`)**, **German (`de`)**, **Spanish (`es`)**, **Simplified Chinese (`zh_CN`)**, **Japanese (`ja`)**, **Brazilian Portuguese (`pt_BR`)**, **French (`fr`)**, and **Korean (`ko`)**.
+  - Auto-detects the Linux system locale on startup; switch anytime in **File → Options → Language** or via CLI (`./ganttpath --lang es info plan.xml`, `./ganttpath lang list`, `./ganttpath lang set <code>`).
+  - Optional custom/community JSON packs can be installed with `./ganttpath lang install <file.json>` into `~/.config/ganttcraft/locales/` (missing keys fall back to English).
+  - File schema tags, formula function names, CLI command names, and `--json` keys stay in English for portability.
+- **Verification:** `63/63` unit & regression tests passing (including `tests/test_cli.py`, `tests/test_custom_fields.py`, and `tests/test_i18n.py`).
 
 ## Carried Forward from 1.2.3 & 1.1.0
 - Time-phased **Resource Usage** & **Task Usage** grids (Day / Week / Month, Hours / Units %, overallocation filter, CSV export).

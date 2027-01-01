@@ -423,7 +423,20 @@ export interface AppSettings {
   autoSaveEnabled?: boolean;
   autoSaveIntervalMinutes?: number;
   autoSaveKeepBackups?: number;
+  language?: string;
 }
+
+export const SUPPORTED_LANGUAGE_OPTIONS: { code: string; label: string }[] = [
+  { code: 'auto', label: 'Auto-detect (System Language)' },
+  { code: 'en', label: 'English' },
+  { code: 'de', label: 'Deutsch (German)' },
+  { code: 'es', label: 'Español (Spanish)' },
+  { code: 'zh_CN', label: '简体中文 (Simplified Chinese)' },
+  { code: 'ja', label: '日本語 (Japanese)' },
+  { code: 'pt_BR', label: 'Português (Brasil) (Brazilian Portuguese)' },
+  { code: 'fr', label: 'Français (French)' },
+  { code: 'ko', label: '한국어 (Korean)' },
+];
 
 export interface ThemeTokens {
   windowBg: string;

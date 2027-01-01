@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import {
   COMMAND_LABELS,
+  SUPPORTED_LANGUAGE_OPTIONS,
   createDefaultRibbon,
   type AppSettings,
   type AppTheme,
@@ -209,6 +210,26 @@ export function OptionsModal({ settings, tokens, onSave, onClose, onOpenRecovery
                         </div>
                       </button>
                     ))}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold">Language</div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <select
+                      value={draft.language ?? 'auto'}
+                      onChange={(e) => setDraft({ ...draft, language: e.target.value })}
+                      className="px-2.5 py-1.5 text-xs rounded border min-w-[260px]"
+                      style={{ borderColor: tokens.border, background: tokens.surface, color: tokens.text }}
+                    >
+                      {SUPPORTED_LANGUAGE_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-[11px]" style={{ color: tokens.muted }}>
+                      All 8 languages are built into the Linux desktop &amp; CLI release (no extra install needed).
+                    </span>
                   </div>
                 </div>
                 <div
