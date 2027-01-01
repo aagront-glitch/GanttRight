@@ -4,7 +4,7 @@
 
 GanttPath is a modern, bloat-free project management and Critical Path Method (CPM) scheduling application built specifically for Linux. It gives you the scheduling tools you actually use—WBS hierarchies, dependencies with lag/lead, working-time calendars, resource leveling, baselines, and Microsoft Project `.mpp` interoperability—without Java runtimes, cloud sign-ins, telemetry, or enterprise bloat.
 
-![GanttRight 1.3 Desktop Screenshot](https://github.com/aagront-glitch/GanttRight/blob/main/public/assets/aistudio/Screenshot_GanttRight_1-3.png?raw=true)
+![GanttRight 1.3 Desktop Screenshot](https://github.com/aagront-glitch/GanttPath/blob/main/public/assets/aistudio/Screenshot_GanttRight_1-3.png?raw=true)
 
 ---
 
