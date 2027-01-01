@@ -1,14 +1,14 @@
-# GanttRight™
+# GanttPath™
 
-**Latest Production Release: GanttRight 1.3 (`v1.3.0`)** · Linux Desktop (PyQt6) & Headless CLI
+**Latest Production Release: GanttPath 1.3 (`v1.3.0`)** · Linux Desktop (PyQt6) & Headless CLI
 
-GanttRight is a modern, bloat-free project management and Critical Path Method (CPM) scheduling application built specifically for Linux. It gives you the scheduling tools you actually use—WBS hierarchies, dependencies with lag/lead, working-time calendars, resource leveling, baselines, and Microsoft Project `.mpp` interoperability—without Java runtimes, cloud sign-ins, telemetry, or enterprise bloat.
+GanttPath is a modern, bloat-free project management and Critical Path Method (CPM) scheduling application built specifically for Linux. It gives you the scheduling tools you actually use—WBS hierarchies, dependencies with lag/lead, working-time calendars, resource leveling, baselines, and Microsoft Project `.mpp` interoperability—without Java runtimes, cloud sign-ins, telemetry, or enterprise bloat.
 
 ![GanttRight 1.3 Desktop Screenshot](https://github.com/aagront-glitch/GanttRight/blob/main/public/assets/aistudio/Screenshot_GanttRight_1-3.png?raw=true)
 
 ---
 
-## Why GanttRight?
+## Why GanttPath?
 
 * **Native Linux Experience:** Built with Python 3.10+ & PyQt6 (not Java Swing), so text is sharp on High-DPI screens, Wayland works properly, and Light/Dark/Colorful themes look right at home on modern desktops.
 * **Zero-Java `.mpp` Import:** Opens modern Microsoft Project files (`.mpp` for Project 2010–365) out of the box using pure Python—no JVM or extra runtime required. Optional `mpxj` + Java adds legacy Project 98–2007 support.
