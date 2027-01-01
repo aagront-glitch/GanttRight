@@ -228,7 +228,7 @@ export function OptionsModal({ settings, tokens, onSave, onClose, onOpenRecovery
                       ))}
                     </select>
                     <span className="text-[11px]" style={{ color: tokens.muted }}>
-                      All 8 languages are built into the Linux desktop &amp; CLI release (no extra install needed).
+                      All 8 languages are built into the Linux &amp; macOS desktop &amp; CLI release (no extra install needed).
                     </span>
                   </div>
                 </div>

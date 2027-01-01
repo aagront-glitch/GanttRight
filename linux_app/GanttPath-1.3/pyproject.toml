@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ganttcraft"
 version = "1.3.0"
-description = "Original clean-room desktop & headless CLI project management suite for Linux with a Fluent-style ribbon."
+description = "Original clean-room desktop & headless CLI project management suite for Linux and macOS with a Fluent-style ribbon."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

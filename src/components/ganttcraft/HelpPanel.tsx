@@ -1040,9 +1040,9 @@ export function HelpPanel({
                   </div>
 
                   <p className="text-sm leading-relaxed">
-                    GanttPath 1.3 introduces a full <strong>headless Linux CLI</strong> (<code>ganttpath</code> /{' '}
-                    <code>python -m ganttcraft</code>) alongside the desktop suite—built for Linux power users, SSH
-                    sessions, scripts, and CI pipelines with zero display server or PyQt6 startup overhead.
+                    GanttPath 1.3 introduces a full <strong>headless CLI</strong> (<code>ganttpath</code> /{' '}
+                    <code>python -m ganttcraft</code>) alongside the Linux &amp; macOS desktop suite—built for power
+                    users, SSH sessions, scripts, and CI pipelines with zero display server or PyQt6 startup overhead.
                   </p>
 
                   <div
@@ -1054,7 +1054,7 @@ export function HelpPanel({
                     </div>
                     <ul className="space-y-1.5 text-xs leading-relaxed list-disc pl-5">
                       <li>
-                        <strong>Full Headless Linux CLI (<code>ganttpath</code>):</strong> <code>info</code>,{' '}
+                        <strong>Full Headless CLI (<code>ganttpath</code>):</strong> <code>info</code>,{' '}
                         <code>check</code> (cycles, dangling links, deadlines, overallocations,{' '}
                         <code>--strict</code>, <code>--json</code>), <code>critical</code>, <code>tasks</code>{' '}
                         (filters &amp; search), <code>resources</code>, <code>usage</code> (Day/Week/Month CSV/JSON),{' '}
@@ -1099,7 +1099,7 @@ export function HelpPanel({
 
                   <p className="text-sm leading-relaxed" style={{ color: tokens.muted }}>
                     GanttPath is a clean-room project management and Critical Path Method (CPM) scheduling workbench
-                    available on both the Web and Linux Desktop. It lets you plan WBS hierarchies, manage dependencies
+                    available on Linux, macOS (from source), and the Web. It lets you plan WBS hierarchies, manage dependencies
                     and constraints, track baselines, level overallocated resources with grouped undo, customize the
                     Gantt view, and import/export schedules including Microsoft Project (.mpp) and MS Project XML.
                   </p>

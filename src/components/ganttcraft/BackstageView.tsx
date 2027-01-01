@@ -549,10 +549,10 @@ export function BackstageView({
           <div className="max-w-2xl space-y-4">
             <h1 className="text-2xl font-bold">About GanttPath 1.3.0</h1>
             <p className="text-sm leading-relaxed" style={{ color: tokens.text }}>
-              GanttPath is an original, clean-room desktop project management suite for Linux built with Python 3.10+ and PyQt6 (paired with this interactive browser workbench).
+              GanttPath is an original, clean-room desktop project management suite for Linux and macOS (run from source) built with Python 3.10+ and PyQt6 (paired with this interactive browser workbench).
             </p>
             <p className="text-sm leading-relaxed" style={{ color: tokens.muted }}>
-              <strong>Clean-Room Attribution:</strong> The scheduling engine is a clean-room re-implementation inspired by the documented CPM behavior of open-source ProjectLibre. No Microsoft code, icons, fonts, or trademarks are used, and zero telemetry or cloud sign-in services exist. All ribbon icons use open-source Lucide vector assets (web) and procedurally drawn QPainter vector shapes (Linux desktop).
+              <strong>Clean-Room Attribution:</strong> The scheduling engine is a clean-room re-implementation inspired by the documented CPM behavior of open-source ProjectLibre. No Microsoft code, icons, fonts, or trademarks are used, and zero telemetry or cloud sign-in services exist. All ribbon icons use open-source Lucide vector assets (web) and procedurally drawn QPainter vector shapes (desktop).
             </p>
           </div>
         )}

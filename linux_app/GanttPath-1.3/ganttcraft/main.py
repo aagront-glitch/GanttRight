@@ -1,4 +1,4 @@
-"""Application entrypoint for GanttPath (X11/Wayland High-DPI ready)."""
+"""Application entrypoint for GanttPath (Linux & macOS High-DPI ready)."""
 
 from __future__ import annotations
 
@@ -73,7 +73,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName(APP_ORG)
-    app.setDesktopFileName(APP_ID)
+    if sys.platform.startswith("linux"):
+        app.setDesktopFileName(APP_ID)
     app.setStyle("Fusion")
 
     icon_path = _resolve_icon_path()

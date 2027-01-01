@@ -1,6 +1,6 @@
 GanttPath™ (v1.3.0 — Baselined Production Release)
 
-GanttPath is an original, clean-room desktop project management application for Linux built with Python 3.10+ and PyQt6, with headless CLI support (ganttpath) for select scheduling, validation, reporting, leveling, and export/conversion commands. It re-implements core CPM scheduling workflows (tasks, WBS hierarchy, dependencies with lag/lead, working-time calendars, resources, leveling, XML/MPX/CSV/PDF handling) behind a custom-built Fluent-style ribbon interface.
+GanttPath is an original, clean-room desktop project management application for Linux and macOS (from source) built with Python 3.10+ and PyQt6, with headless CLI support (ganttpath) for select scheduling, validation, reporting, leveling, and export/conversion commands. It re-implements core CPM scheduling workflows (tasks, WBS hierarchy, dependencies with lag/lead, working-time calendars, resources, leveling, XML/MPX/CSV/PDF handling) behind a custom-built Fluent-style ribbon interface.
 
 Legal & Clean-Room Attribution
 
@@ -9,7 +9,7 @@ Legal & Clean-Room Attribution
 - The built-in pure-Python MPP14+ reader (ganttcraft/io/mpp14.py) adapts binary format layout and decoding rules from mpp-reader-js (LGPL-3.0) for native desktop parity with the web workbench.
 - Icons are generated procedurally via QPainter in ganttcraft/ui/icons.py.
 
-Quick Start (Recommended for Testing)
+Quick Start — Linux (Ubuntu / Debian)
 
 # Ubuntu / Debian system libs (one-time)
 sudo apt install -y python3-venv python3-pip libxcb-cursor0 libgl1 libxkbcommon-x11-0
@@ -17,7 +17,21 @@ sudo apt install -y python3-venv python3-pip libxcb-cursor0 libgl1 libxkbcommon-
 chmod +x run.sh ganttpath packaging/build_appimage.sh
 ./run.sh
 
-You can also pass a project file directly: ./run.sh path/to/schedule.xml.
+Quick Start — macOS (Apple Silicon & Intel, Run from Source)
+
+GanttPath 1.3 runs directly from Python source on macOS — no .dmg installer needed:
+
+# One-time: install Python 3.10+ via Homebrew (if not already installed)
+brew install python@3.12
+
+# Optional: legacy Project 98–2007 binary .mpp support
+# brew install openjdk
+
+chmod +x run.sh ganttpath
+./run.sh
+
+You can also pass a project file directly on either platform: ./run.sh path/to/schedule.xml.
+On macOS, ./run.sh creates .venv, installs PyQt6 and olefile, and launches with Qt's native Cocoa backend. Standard shortcuts map to Cmd automatically, and settings/recovery stay in ~/.config/ganttcraft/ and ~/.local/share/GanttPath/recovery/.
 
 Languages & Localization (8 Built-In Languages)
 
@@ -59,7 +73,7 @@ Open Project -> Properties -> Custom Fields to define up to 30 task-only custom 
 
 Headless Command-Line Interface (CLI)
 
-CLI mode is supported for the specific commands listed below (no display server or PyQt6 import required) for Linux terminal workflows, SSH sessions, scripts, and CI pipelines. Interactive task editing, Gantt chart rendering, and UI customization remain GUI-only:
+CLI mode is supported for the specific commands listed below (no display server or PyQt6 import required) for Linux & macOS terminal workflows, SSH sessions, scripts, and CI pipelines. Interactive task editing, Gantt chart rendering, and UI customization remain GUI-only:
 
 ./ganttpath info samples/sample_schedule.xml               # Schedule summary & span
 ./ganttpath check samples/sample_schedule.xml              # Validate cycles, links, deadlines, overallocations
@@ -131,7 +145,7 @@ Open File -> Options -> Customize Ribbon (or click the Quick Access Toolbar drop
 
 Feature Parity & Roadmap
 
-- Implemented in 1.3.0 (Production Release — Baselined): Built-in multi-language localization (ganttcraft/core/i18n.py, ganttcraft/locales/*.json) with 8 bundled languages (en, de, es, zh_CN, ja, pt_BR, fr, ko), system auto-detection, File -> Options -> Language selector, CLI --lang / lang list|set|install commands, and optional user drop-in packs in ~/.config/ganttcraft/locales/; Task Custom Fields (up to 30 per project, tasks only) under Project -> Properties -> Custom Fields with format-restricted names, Summary Rows pull-down (default None (Blank)), 5 field types, MS Project formula functions (optional leading =), live preview, Task Sheet column rendering/reordering, XML (<GanttPathCustomFields>) persistence, and CSV export; plus full headless Linux CLI (ganttpath / python -m ganttcraft, ganttcraft/cli.py) with zero PyQt6 startup overhead.
+- Implemented in 1.3.0 (Production Release — Baselined): Linux & macOS (from source) support (run.sh auto-selects Qt Cocoa on macOS and Wayland/XCB on Linux; instructions for Apple Silicon & Intel Macs); Built-in multi-language localization (ganttcraft/core/i18n.py, ganttcraft/locales/*.json) with 8 bundled languages (en, de, es, zh_CN, ja, pt_BR, fr, ko), system auto-detection, File -> Options -> Language selector, CLI --lang / lang list|set|install commands, and optional user drop-in packs in ~/.config/ganttcraft/locales/; Task Custom Fields (up to 30 per project, tasks only) under Project -> Properties -> Custom Fields with format-restricted names, Summary Rows pull-down (default None (Blank)), 5 field types, MS Project formula functions (optional leading =), live preview, Task Sheet column rendering/reordering, XML (<GanttPathCustomFields>) persistence, and CSV export; plus full headless CLI (ganttpath / python -m ganttcraft, ganttcraft/cli.py) with zero PyQt6 startup overhead.
 - Implemented in 1.2.3: Time-phased Resource Usage & Task Usage grids, interactive Gantt bar edge-resizing, auto-save & crash recovery, drag-and-drop column reordering & persistent widths, enlarged compact Fluent Ribbon, streamlined Help tab, splash screen, and AppImage packaging.
 - Implemented in 1.1.0: Native zero-Java MPP14+ binary .mpp import, spelled-out Task Constraints, tabbed Task Information panel, nested multi-level undo grouping (CompoundCommand), interactive searchable Help Center (F1), plus everything from baselined 1.0.
 - Planned for 1.3.1+ (Incremental Releases): Crisp PNG / SVG Gantt export, Quick Task Search & Filter Bar (Ctrl+F), optional baseline variance / "Slipped vs. Baseline" indicator & filter, and native .deb packaging with MIME associations alongside the AppImage.

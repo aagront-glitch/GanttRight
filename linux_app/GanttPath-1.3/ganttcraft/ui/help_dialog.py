@@ -56,8 +56,8 @@ GETTING_STARTED_TOPICS: List[dict] = [
         "btn_label": "Open File",
         "cmd": "open",
         "narrative": [
-            "Bring existing schedules straight into GanttPath without re-typing tasks or dependencies. The Linux "
-            "desktop application includes a built-in pure-Python MPP14+ reader (Project 2010–365) with zero Java or "
+            "Bring existing schedules straight into GanttPath without re-typing tasks or dependencies. The desktop "
+            "application includes a built-in pure-Python MPP14+ reader (Project 2010–365) with zero Java or "
             "Node.js required, and also detects optional MPXJ + Java for legacy Project 98–2007 .mpp files.",
             "GanttPath also supports full round-trip MS Project 2007 XML (MSPDI 2007) files and legacy text-delimited "
             "MPX imports so older project archives can be reviewed and saved as modern XML.",
@@ -432,7 +432,7 @@ FORMAT_TOPICS: List[dict] = [
         "btn_label": "Open .mpp / .xml / .mpx File",
         "cmd": "open",
         "narrative": [
-            "The Linux desktop app includes a built-in pure-Python reader that decodes MPP14+ (Project 2010–365) "
+            "The desktop app includes a built-in pure-Python reader that decodes MPP14+ (Project 2010–365) "
             "files natively with zero Java or Node.js required. When optional MPXJ + Java JRE are installed "
             "(pip install mpxj), GanttPath also converts legacy Project 98–2007 .mpp files through its MSPDI 2007 "
             "XML pipeline.",
@@ -881,9 +881,9 @@ class HelpDialog(QDialog):
         layout.addWidget(sub)
 
         narrative = QLabel(
-            "<p style='margin-bottom:8px;'>GanttPath 1.3 introduces a full <b>headless Linux CLI</b> "
-            "(<code>ganttpath</code> / <code>python -m ganttcraft</code>) alongside the desktop suite—built for "
-            "Linux power users, SSH sessions, scripts, and CI pipelines with zero display server or PyQt6 overhead.</p>"
+            "<p style='margin-bottom:8px;'>GanttPath 1.3 introduces a full <b>headless CLI</b> "
+            "(<code>ganttpath</code> / <code>python -m ganttcraft</code>) alongside the Linux &amp; macOS desktop suite—built for "
+            "power users, SSH sessions, scripts, and CI pipelines with zero display server or PyQt6 overhead.</p>"
         )
         narrative.setWordWrap(True)
         narrative.setStyleSheet("font-size: 12px;")
@@ -895,7 +895,7 @@ class HelpDialog(QDialog):
 
         changes = QLabel(
             "<ul style='margin-left:16px;'>"
-            "<li style='margin-bottom:4px;'><b>Full Headless Linux CLI (<code>ganttpath</code>):</b> "
+            "<li style='margin-bottom:4px;'><b>Full Headless CLI (<code>ganttpath</code>):</b> "
             "<code>info</code>, <code>check</code> (cycles, dangling links, deadlines, overallocations, "
             "<code>--strict</code>, <code>--json</code>), <code>critical</code>, <code>tasks</code> (filters &amp; search), "
             "<code>resources</code>, <code>usage</code> (Day/Week/Month CSV/JSON), <code>level</code> (with "
@@ -954,7 +954,7 @@ class HelpDialog(QDialog):
 
         overview = QLabel(
             "GanttPath is a clean-room project management and Critical Path Method (CPM) scheduling workbench "
-            "available on both the Web and Linux Desktop. It lets you plan WBS hierarchies, manage dependencies and "
+            "available on Linux, macOS (from source), and the Web. It lets you plan WBS hierarchies, manage dependencies and "
             "constraints, track baselines, level overallocated resources with grouped undo, customize the Gantt view, "
             "and import/export schedules including Microsoft Project (.mpp) and MS Project XML."
         )

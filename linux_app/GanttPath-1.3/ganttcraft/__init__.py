@@ -1,4 +1,4 @@
-"""GanttPath — Clean-room desktop project scheduling suite for Linux."""
+"""GanttPath — Clean-room desktop project scheduling suite for Linux & macOS."""
 
 APP_NAME = "GanttPath"
 APP_ID = "io.ganttcraft.Desktop"

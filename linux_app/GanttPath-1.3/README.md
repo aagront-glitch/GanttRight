@@ -1,6 +1,6 @@
 # GanttPath™ (v1.3.0 — Baselined Production Release)
 
-GanttPath is an original, clean-room desktop project management application for Linux built with **Python 3.10+** and **PyQt6**, with **headless CLI support** (`ganttpath`) for select scheduling, validation, reporting, leveling, and export/conversion commands. It re-implements core CPM scheduling workflows (tasks, WBS hierarchy, dependencies with lag/lead, working-time calendars, resources, leveling, XML/MPX/CSV/PDF handling) behind a custom-built Fluent-style ribbon interface.
+GanttPath is an original, clean-room desktop project management application for **Linux and macOS (from source)** built with **Python 3.10+** and **PyQt6**, with **headless CLI support** (`ganttpath`) for select scheduling, validation, reporting, leveling, and export/conversion commands. It re-implements core CPM scheduling workflows (tasks, WBS hierarchy, dependencies with lag/lead, working-time calendars, resources, leveling, XML/MPX/CSV/PDF handling) behind a custom-built Fluent-style ribbon interface.
 
 ## Legal & Clean-Room Attribution
 
@@ -9,7 +9,7 @@ GanttPath is an original, clean-room desktop project management application for 
 - The built-in pure-Python MPP14+ reader (`ganttcraft/io/mpp14.py`) adapts binary format layout and decoding rules from `mpp-reader-js` (LGPL-3.0) for native desktop parity with the web workbench.
 - Icons are generated procedurally via `QPainter` in `ganttcraft/ui/icons.py`.
 
-## Quick Start (Recommended for Testing)
+## Quick Start — Linux (Ubuntu / Debian)
 
 ```bash
 # Ubuntu / Debian system libs (one-time)
@@ -19,7 +19,23 @@ chmod +x run.sh ganttpath packaging/build_appimage.sh
 ./run.sh
 ```
 
-You can also pass a project file directly: `./run.sh path/to/schedule.xml`.
+## Quick Start — macOS (Apple Silicon & Intel, Run from Source)
+
+GanttPath 1.3 runs directly from Python source on macOS—no `.dmg` installer needed:
+
+```bash
+# One-time: install Python 3.10+ via Homebrew (if not already installed)
+brew install python@3.12
+
+# Optional: legacy Project 98–2007 binary .mpp support
+# brew install openjdk
+
+chmod +x run.sh ganttpath
+./run.sh
+```
+
+You can also pass a project file directly on either platform: `./run.sh path/to/schedule.xml`.
+*(On macOS, `./run.sh` creates `.venv`, installs `PyQt6` and `olefile`, and launches with Qt's native Cocoa backend. Standard shortcuts map to `⌘ Cmd` automatically, and settings/recovery stay in `~/.config/ganttcraft/` and `~/.local/share/GanttPath/recovery/`.)*
 
 ## Languages & Localization (8 Built-In Languages)
 
@@ -61,7 +77,7 @@ Open **Project → Properties → Custom Fields** to define up to **30 task-only
 
 ## Headless Command-Line Interface (CLI)
 
-CLI mode is **supported for the specific commands listed below** (no display server or PyQt6 import required) for Linux terminal workflows, SSH sessions, scripts, and CI pipelines. Interactive task editing, Gantt chart rendering, and UI customization remain GUI-only:
+CLI mode is **supported for the specific commands listed below** (no display server or PyQt6 import required) for Linux & macOS terminal workflows, SSH sessions, scripts, and CI pipelines. Interactive task editing, Gantt chart rendering, and UI customization remain GUI-only:
 
 ```bash
 ./ganttpath info samples/sample_schedule.xml               # Schedule summary & span
@@ -141,7 +157,7 @@ Open **File → Options → Customize Ribbon** (or click the Quick Access Toolba
 
 ## Feature Parity & Roadmap
 
-- **Implemented in 1.3.0 (Production Release — Baselined):** **Built-in multi-language localization** (`ganttcraft/core/i18n.py`, `ganttcraft/locales/*.json`) with **8 bundled languages** (`en`, `de`, `es`, `zh_CN`, `ja`, `pt_BR`, `fr`, `ko`), system auto-detection, **File → Options → Language** selector, CLI `--lang` / `lang list|set|install` commands, and optional user drop-in packs in `~/.config/ganttcraft/locales/`; **Task Custom Fields (up to 30 per project, tasks only)** under **Project → Properties → Custom Fields** (`ganttcraft/core/custom_fields.py`, `ganttcraft/ui/custom_fields_dialog.py`) with format-restricted names, **Summary Rows** pull-down (default `None (Blank)`, plus `Compute Using Formula`, `Sum`, `Average`, `Minimum`, `Maximum`, `Count`, `Any Yes`, `All Yes`), 5 field types (`Date`, `Duration`, `Text`, `Flag`, `Number`), MS Project formula functions (optional leading `=`), live preview, Task Sheet column rendering/reordering, XML (`<GanttPathCustomFields>`) persistence, and CSV export; plus full **headless Linux CLI** (`ganttpath` / `python -m ganttcraft`, `ganttcraft/cli.py`) with zero PyQt6 startup overhead: `info`, `check` (`--strict`, `--json`, exit codes `0`/`1`/`2`), `critical`, `tasks` (filters & search), `resources`, `usage` (Day/Week/Month CSV/JSON), `level` (`--clear`, XML save), `export` (`xml`, `csv`, `resources-csv`, `usage-csv`, `json`), `convert`, `backends`, `lang`, and shorthand flags (`--check`, `--info`, `--export-*`, `--version`).
+- **Implemented in 1.3.0 (Production Release — Baselined):** **Linux & macOS (from source) support** (`run.sh` auto-selects Qt Cocoa on macOS and Wayland/XCB on Linux; full README instructions for Apple Silicon & Intel Macs); **Built-in multi-language localization** (`ganttcraft/core/i18n.py`, `ganttcraft/locales/*.json`) with **8 bundled languages** (`en`, `de`, `es`, `zh_CN`, `ja`, `pt_BR`, `fr`, `ko`), system auto-detection, **File → Options → Language** selector, CLI `--lang` / `lang list|set|install` commands, and optional user drop-in packs in `~/.config/ganttcraft/locales/`; **Task Custom Fields (up to 30 per project, tasks only)** under **Project → Properties → Custom Fields** (`ganttcraft/core/custom_fields.py`, `ganttcraft/ui/custom_fields_dialog.py`) with format-restricted names, **Summary Rows** pull-down (default `None (Blank)`, plus `Compute Using Formula`, `Sum`, `Average`, `Minimum`, `Maximum`, `Count`, `Any Yes`, `All Yes`), 5 field types (`Date`, `Duration`, `Text`, `Flag`, `Number`), MS Project formula functions (optional leading `=`), live preview, Task Sheet column rendering/reordering, XML (`<GanttPathCustomFields>`) persistence, and CSV export; plus full **headless CLI** (`ganttpath` / `python -m ganttcraft`, `ganttcraft/cli.py`) with zero PyQt6 startup overhead: `info`, `check` (`--strict`, `--json`, exit codes `0`/`1`/`2`), `critical`, `tasks` (filters & search), `resources`, `usage` (Day/Week/Month CSV/JSON), `level` (`--clear`, XML save), `export` (`xml`, `csv`, `resources-csv`, `usage-csv`, `json`), `convert`, `backends`, `lang`, and shorthand flags (`--check`, `--info`, `--export-*`, `--version`).
 - **Implemented in 1.2.3:** Time-phased **Resource Usage** & **Task Usage** grids (`ganttcraft/core/timephased.py`, `ganttcraft/ui/usage_grid_widget.py`) with expandable hierarchies, synchronized **Day / Week / Month** timelines, calendar- & contour-aware integer-minute allocation math, **Hours / Units %** toggle, **Overallocated Only** filter, color legend, overallocation highlighting with capacity tooltips, and CSV export; **interactive Gantt bar edge-resizing** with live preview tooltip, `Esc` cancel, and single-step `Ctrl+Z` undo; **auto-save & crash recovery** (atomic 60-second snapshots in `~/.local/share/GanttPath/recovery/`, automatic cleanup on save/close, Restore/Discard prompt); **drag-and-drop column reordering & persistent widths** across Task, Resource Sheet, Resource Usage, and Task Usage views (pinned **ID**, toggleable **WBS**, pinned **Task Name / Resource Name**, splitter persistence, **Reset Columns to Default**); **enlarged compact Fluent Ribbon** (13px buttons/tabs, 12px captions, left-packed groups with no extra horizontal spread); streamlined 3-button Help tab, Narrative Help submenus, splash screen, blank startup schedule with `samples/sample_schedule.xml`, and updated AppImage packaging.
 - **Implemented in 1.1.0:** Native zero-Java MPP14+ binary `.mpp` import (`ganttcraft/io/mpp14.py`, Project 2010–365) plus optional `mpxj` support for legacy Project 98–2007 files, **spelled-out Task Constraints** with abbreviations in parentheses and a **Constraint Date** field enabled only for non-ASAP/ALAP constraints, **tabbed Task Information panel** (**General**, **Predecessors** table with 5 initial rows, ID/Task Name/Type abbreviation/Lag `0d` up to 30, and **Resources** rows with 3 initial rows, allocation `%`, up to 30), nested multi-level undo grouping (`CompoundCommand`) for complex resource leveling runs & Clear Leveling Delays, interactive searchable **Help Center (`F1`)** with live `.mpp` backend status and jump-back Undo History, plus everything from baselined 1.0.
 - **Planned for 1.3.1+ (Incremental Releases):** Crisp **PNG / SVG Gantt export**, **Quick Task Search & Filter Bar (`Ctrl+F`)**, optional **baseline variance / “Slipped vs. Baseline” indicator & filter**, and **native `.deb` packaging** with MIME associations alongside the AppImage.

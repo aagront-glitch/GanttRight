@@ -12,7 +12,9 @@ if [ ! -d "${VENV_DIR}" ]; then
 fi
 
 export QT_AUTO_SCREEN_SCALE_FACTOR=1
-export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+if [ "$(uname -s)" = "Linux" ]; then
+  export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+fi
 export PYTHONPATH="${ROOT_DIR}"
 
 exec "${VENV_DIR}/bin/python" -m ganttcraft "$@"

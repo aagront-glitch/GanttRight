@@ -936,7 +936,7 @@ def _cmd_lang(args: argparse.Namespace, stdout: TextIO, stderr: TextIO) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ganttpath",
-        description=f"{APP_NAME}™ {APP_VERSION} — Headless Linux CLI for CPM scheduling, validation, and export.",
+        description=f"{APP_NAME}™ {APP_VERSION} — Headless CLI (Linux & macOS) for CPM scheduling, validation, and export.",
         epilog=(
             "Shortcuts: `--check`, `--info`, `--export-csv`, `--export-xml`, `--export-json`.\n"
             "Passing no arguments (or a single .xml/.mpp/.mpx path) launches the desktop GUI."

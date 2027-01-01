@@ -182,7 +182,7 @@ class BackstageView(QWidget):
         elif key == "about":
             about_lbl = QLabel(
                 f"{APP_NAME} {APP_VERSION}\n\n"
-                "An original, clean-room desktop project management suite for Linux.\n\n"
+                "An original, clean-room desktop project management suite for Linux and macOS.\n\n"
                 "Attribution: The scheduling engine is a clean-room re-implementation\n"
                 "inspired by the documented CPM behavior of open-source ProjectLibre.\n"
                 "No Microsoft code, icons, fonts, or trademarks are included, and zero\n"

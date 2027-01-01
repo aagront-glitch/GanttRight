@@ -1,8 +1,8 @@
 # GanttPath™
 
-**Latest Production Release: GanttPath 1.3 (`v1.3.0`)** · Linux Desktop (PyQt6) & Headless CLI
+**Latest Production Release: GanttPath 1.3 (`v1.3.0`)** · Linux & macOS (from source) Desktop (PyQt6) & Headless CLI
 
-GanttPath is a modern, bloat-free project management and Critical Path Method (CPM) scheduling application built specifically for Linux. It gives you the scheduling tools you actually use—WBS hierarchies, dependencies with lag/lead, working-time calendars, resource leveling, baselines, task custom fields, and Microsoft Project `.mpp` interoperability—without Java runtimes, cloud sign-ins, telemetry, or enterprise bloat.
+GanttPath is a modern, bloat-free project management and Critical Path Method (CPM) scheduling application for **Linux and macOS**. It gives you the scheduling tools you actually use—WBS hierarchies, dependencies with lag/lead, working-time calendars, resource leveling, baselines, task custom fields, and Microsoft Project `.mpp` interoperability—without Java runtimes, cloud sign-ins, telemetry, or enterprise bloat.
 
 ![GanttPath 1.3 Desktop Screenshot](https://github.com/aagront-glitch/GanttPath/blob/main/public/assets/aistudio/Screenshot_GanttPath_1-3.png?raw=true)
 
@@ -10,17 +10,17 @@ GanttPath is a modern, bloat-free project management and Critical Path Method (C
 
 ## Why GanttPath?
 
-* **Native Linux Experience:** Built with Python 3.10+ & PyQt6 (not Java Swing), so text is sharp on High-DPI screens, Wayland works properly, and Light/Dark/Colorful themes look right at home on modern desktops.
+* **Native Desktop Experience (Linux & macOS):** Built with Python 3.10+ & PyQt6 (not Java Swing), so text is sharp on High-DPI / Retina screens, Linux Wayland/X11 and macOS Cocoa work cleanly, and Light/Dark/Colorful themes look right at home.
 * **Zero-Java `.mpp` Import:** Opens modern Microsoft Project files (`.mpp` for Project 2010–365) out of the box using pure Python—no JVM or extra runtime required. Optional `mpxj` + Java adds legacy Project 98–2007 support.
 * **No Bloat, No Tracking:** Fully offline-first. No cloud account, no OneDrive integration, no telemetry, and no root/Snap/Flatpak overhead required.
-* **Scriptable Headless CLI:** Validate schedules, inspect the critical path, check overallocations, level resources, and convert `.mpp` files straight from your terminal or CI/CD pipeline.
+* **Scriptable Headless CLI:** Validate schedules, inspect the critical path, check overallocations, level resources, and convert `.mpp` files straight from your terminal or CI/CD pipeline on Linux or macOS.
 
 ---
 
 ## Key Features (v1.3.0)
 
 ### Desktop App (`PyQt6`)
-* **Multi-Language Support (8 Built-In Languages):** Built right in with no download or separate install required: **English (`en`)**, **German (`de`)**, **Spanish (`es`)**, **Simplified Chinese (`zh_CN`)**, **Japanese (`ja`)**, **Brazilian Portuguese (`pt_BR`)**, **French (`fr`)**, and **Korean (`ko`)**. Auto-detects your Linux system language on first launch, and can be switched anytime in **File → Options → Language** or via the CLI (`--lang` / `ganttpath lang`).
+* **Multi-Language Support (8 Built-In Languages):** Built right in with no download or separate install required: **English (`en`)**, **German (`de`)**, **Spanish (`es`)**, **Simplified Chinese (`zh_CN`)**, **Japanese (`ja`)**, **Brazilian Portuguese (`pt_BR`)**, **French (`fr`)**, and **Korean (`ko`)**. Auto-detects your system language on first launch, and can be switched anytime in **File → Options → Language** or via the CLI (`--lang` / `ganttpath lang`).
 * **Interactive Gantt Chart & Task Table:** Synchronized scrolling, drag-to-link dependencies, drag-and-drop bar edge resizing with live calendar-snapped tooltips, 3D rounded bars, summary brackets, milestones, and toggleable dependency arrows.
 * **Task Custom Fields (Up to 30 per Project, Tasks Only):** Open **Project → Properties → Custom Fields** to create up to 30 custom task columns (`Date`, `Duration`, `Text`, `Flag`, or `Number`) with format-restricted name validation, a **Summary Rows** rollup pull-down (defaulting to `None (Blank)`, plus `Compute Using Formula`, `Sum`, `Average`, `Minimum`, `Maximum`, `Count`, `Any Yes`, and `All Yes`), and a safe zero-`eval` formula editor supporting Microsoft Project custom field functions with an optional leading `=`.
 * **Time-Phased Usage Grids:** Dedicated **Resource Usage** and **Task Usage** views with Day/Week/Month scales, Hours/Units % toggle, overallocation highlights, capacity tooltips, and CSV export.
@@ -29,7 +29,7 @@ GanttPath is a modern, bloat-free project management and Critical Path Method (C
 * **Auto-Save & Crash Recovery:** Atomic recovery snapshots every 60 seconds when unsaved changes exist (`~/.local/share/GanttPath/recovery/`), with a Restore / Discard prompt on next launch.
 * **Multi-Baseline & Alternate Views:** Main Baseline plus Baselines 1–9 with timestamps, Network Diagram, WBS Tree, Resource Sheet, Report view, and an interactive searchable Help Center (`F1`).
 
-### Headless Linux CLI (`ganttpath`)
+### Headless CLI (`ganttpath`) — Linux & macOS
 Runs with zero display server or PyQt6 import required—ideal for automation, scripts, and CI/CD pipelines:
 
 | Command | Description |
@@ -52,10 +52,10 @@ Runs with zero display server or PyQt6 import required—ideal for automation, s
 
 ## Downloads
 
-* **Latest Release (v1.3.0):** [GanttPath-1.3.0-linux-amd64.zip](https://github.com/aagront-glitch/GanttPath/blob/main/linux_app/GanttPath-1.3/GanttPath-1.3.0-linux-amd64.zip) *(recommended: also attach this and the AppImage to GitHub **Releases**)*
+* **Latest Release (v1.3.0):** [GanttPath-1.3.0-linux-amd64.zip](https://github.com/aagront-glitch/GanttPath/blob/main/linux_app/GanttPath-1.3/GanttPath-1.3.0-linux-amd64.zip) *(works on **Linux** and **macOS from source**; recommended: also attach this and the Linux AppImage to GitHub **Releases**)*
 * **Archived Baselines:** Previous archives (`v1.2.3`, `v1.1.0`, `v1.0.0`) remain available under `linux_app/`.
 
-All Linux archives target `amd64` (`x86_64`).
+The standalone AppImage targets Linux `amd64` (`x86_64`). **macOS (Apple Silicon M1–M4 & Intel)** runs directly from the same Python source archive via `./run.sh` and `./ganttpath`—no `.dmg` installer is required (see **Quick Start (macOS)** below).
 
 ---
 
@@ -75,7 +75,7 @@ All **8 languages** are bundled inside both the `.zip` archive and the AppImage�
 | `ko` | Korean | 한국어 |
 
 **How to switch languages:**
-* **Automatic (default):** GanttPath reads your Linux system locale (`GANTTPATH_LANG`, `LC_ALL`, `LC_MESSAGES`, or `LANG`) on launch.
+* **Automatic (default):** GanttPath reads your system locale (`GANTTPATH_LANG`, `LC_ALL`, `LC_MESSAGES`, or `LANG`) on launch.
 * **Desktop GUI:** Open **File → Options → General & Theme → Language**, select a language (or **Auto-detect**), and click **OK**. Changes apply immediately and are saved to `~/.config/ganttcraft/config.json`.
 * **Headless CLI:**
   ```bash
@@ -100,7 +100,7 @@ All **8 languages** are bundled inside both the `.zip` archive and the AppImage�
 
 ---
 
-## Quick Start (Ubuntu / Debian)
+## Quick Start (Linux — Ubuntu / Debian)
 
 ```bash
 # One-time system libraries (GUI only; CLI runs with plain Python 3.10+)
@@ -122,7 +122,38 @@ chmod +x run.sh ganttpath packaging/build_appimage.sh
 
 You can also pass a file directly: `./run.sh path/to/schedule.xml`
 
-### Building a Standalone AppImage
+## Quick Start (macOS — Apple Silicon & Intel, Run from Source)
+
+GanttPath 1.3 runs natively on macOS directly from Python source (no `.dmg` needed, and no Apple Gatekeeper warning to bypass):
+
+```bash
+# One-time setup: install Python 3.10+ via Homebrew (if not already installed)
+brew install python@3.12
+
+# Optional: legacy Project 98–2007 binary .mpp support
+# brew install openjdk
+
+# Clone the repo (or unzip GanttPath-1.3.0-linux-amd64.zip and cd into it)
+cd linux_app/GanttPath-1.3
+chmod +x run.sh ganttpath
+
+# Try the headless CLI on the bundled sample schedule
+./ganttpath info samples/sample_schedule.xml
+./ganttpath check samples/sample_schedule.xml
+
+# Launch the desktop GUI (creates .venv & installs PyQt6 on first run)
+./run.sh
+```
+
+You can also pass a file directly: `./run.sh path/to/schedule.xml`.
+
+**macOS Notes:**
+* On first launch, `./run.sh` automatically creates a local `.venv` and installs `PyQt6` and `olefile`, then starts the app using Qt's native Cocoa backend.
+* Settings, custom language packs, and auto-save recovery snapshots are stored in `~/.config/ganttcraft/` and `~/.local/share/GanttPath/recovery/` (same paths as Linux).
+* On macOS, Qt automatically maps standard editing shortcuts to `⌘ Cmd` (e.g., `⌘+Z`, `⌘+S`, `⌘+O`, `⌘+C`, `⌘+V`).
+* Optional: you can also run without `run.sh` after activating `.venv` via `python3 -m ganttcraft`.
+
+### Building a Standalone Linux AppImage
 
 ```bash
 cd linux_app/GanttPath-1.3
@@ -157,7 +188,7 @@ GanttPath/
 └── src/                         # Internal React + TypeScript companion workbench
 ```
 
-*(Note: A React + TypeScript companion workbench lives in `src/` for internal development and testing. The public, supported release is the native Linux desktop app and CLI.)*
+*(Note: A React + TypeScript companion workbench lives in `src/` for internal development and testing. The public, supported release is the Python/PyQt6 desktop app and CLI for Linux and macOS (from source).)*
 
 ---
 
