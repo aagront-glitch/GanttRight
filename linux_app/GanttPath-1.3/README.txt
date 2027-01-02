@@ -69,7 +69,7 @@ Open Project -> Properties -> Custom Fields to define up to 30 task-only custom 
   - All Yes (Yes if Every Subtask is Yes)
 - Field Type: Date, Duration, Text, Flag, or Number.
 - Field Formula: Large monospace editor where a leading = is optional and ignored during computation. Powered by a safe zero-eval parser/evaluator (ganttcraft/core/custom_fields.py) supporting standard math, comparison, logical, and text operators, field/function insert menus, live preview, chaining with cycle detection, and standard Microsoft Project custom field functions (Conditional, Project & Date/Time, Conversion, Math, and Text).
-- Columns & Persistence: Toggle and reorder custom columns in Columns & Duration, display rollups on summary rows, save/load definitions inside MSPDI XML (<GanttPathCustomFields> including summary rollup setting), and export evaluated values to CSV.
+- Columns & Persistence: Toggle and reorder custom columns in Columns & Duration, display rollups on summary rows, save/load values via standard MSPDI <ExtendedAttributes> (with formulas & summary rollup definitions preserved in a lossless XML processing instruction), and export evaluated values to CSV.
 
 Headless Command-Line Interface (CLI)
 
@@ -102,7 +102,7 @@ python -m ganttcraft
 
 Run Unit & Regression Tests
 
-Includes 63 unit & regression tests (including tests/test_cli.py, tests/test_custom_fields.py, and tests/test_i18n.py):
+Includes 64 unit & regression tests (including tests/test_cli.py, tests/test_custom_fields.py, and tests/test_i18n.py):
 
 python3 -m unittest discover -s tests -v
 # or with pytest:
@@ -129,7 +129,7 @@ File Formats
 | Format | Import | Export | Notes |
 | --- | :---: | :---: | --- |
 | Microsoft Project .mpp | Yes | — | Built-in zero-Java MPP14+ reader (Project 2010–365, pure Python stdlib). Optional Tier 1: mpxj + Java JRE (pip install mpxj) for legacy Project 98–2007 .mpp files. |
-| MS Project XML (MSPDI 2007) | Yes | Yes | Preserves WBS, durations (PT#H#M#S), FS/SS/FF/SF links, lag/lead (tenths of min), constraints, deadlines, baselines 0–9, holiday exceptions, resources, assignments, and <GanttPathCustomFields> (formulas & summary row rollups). |
+| MS Project XML (MSPDI 2007) | Yes | Yes | Strict MS Project import compatibility: preserves WBS, durations (PT#H#M#S), FS/SS/FF/SF links, lag/lead (tenths of min), constraints, deadlines, baselines 0–9, <Exceptions> holiday exceptions, resources, assignments, and <ExtendedAttributes> custom fields (plus lossless formula/rollup metadata). |
 | Legacy MPX | Yes | — | Text-delimited records 30 (project), 50 (resources), 70 (tasks/predecessors), 75 (assignments). |
 | CSV | — | Yes | Dynamically exports every exposable Task Sheet column that has values, including evaluated task custom fields. |
 | PDF | — | Yes | Rendered via Qt QPrinter (PdfFormat). |
@@ -145,7 +145,7 @@ Open File -> Options -> Customize Ribbon (or click the Quick Access Toolbar drop
 
 Feature Parity & Roadmap
 
-- Implemented in 1.3.0 (Production Release — Baselined): Linux & macOS (from source) support (run.sh auto-selects Qt Cocoa on macOS and Wayland/XCB on Linux; instructions for Apple Silicon & Intel Macs); Built-in multi-language localization (ganttcraft/core/i18n.py, ganttcraft/locales/*.json) with 8 bundled languages (en, de, es, zh_CN, ja, pt_BR, fr, ko), system auto-detection, File -> Options -> Language selector, CLI --lang / lang list|set|install commands, and optional user drop-in packs in ~/.config/ganttcraft/locales/; Task Custom Fields (up to 30 per project, tasks only) under Project -> Properties -> Custom Fields with format-restricted names, Summary Rows pull-down (default None (Blank)), 5 field types, MS Project formula functions (optional leading =), live preview, Task Sheet column rendering/reordering, XML (<GanttPathCustomFields>) persistence, and CSV export; plus full headless CLI (ganttpath / python -m ganttcraft, ganttcraft/cli.py) with zero PyQt6 startup overhead.
+- Implemented in 1.3.0 (Production Release — Baselined): Linux & macOS (from source) support (run.sh auto-selects Qt Cocoa on macOS and Wayland/XCB on Linux; instructions for Apple Silicon & Intel Macs); Built-in multi-language localization (ganttcraft/core/i18n.py, ganttcraft/locales/*.json) with 8 bundled languages (en, de, es, zh_CN, ja, pt_BR, fr, ko), system auto-detection, File -> Options -> Language selector, CLI --lang / lang list|set|install commands, and optional user drop-in packs in ~/.config/ganttcraft/locales/; Task Custom Fields (up to 30 per project, tasks only) under Project -> Properties -> Custom Fields with format-restricted names, Summary Rows pull-down (default None (Blank)), 5 field types, MS Project formula functions (optional leading =), live preview, Task Sheet column rendering/reordering, strict MSPDI <ExtendedAttributes> + lossless XML processing-instruction persistence, and CSV export; plus full headless CLI (ganttpath / python -m ganttcraft, ganttcraft/cli.py) with zero PyQt6 startup overhead.
 - Implemented in 1.2.3: Time-phased Resource Usage & Task Usage grids, interactive Gantt bar edge-resizing, auto-save & crash recovery, drag-and-drop column reordering & persistent widths, enlarged compact Fluent Ribbon, streamlined Help tab, splash screen, and AppImage packaging.
 - Implemented in 1.1.0: Native zero-Java MPP14+ binary .mpp import, spelled-out Task Constraints, tabbed Task Information panel, nested multi-level undo grouping (CompoundCommand), interactive searchable Help Center (F1), plus everything from baselined 1.0.
 - Planned for 1.3.1+ (Incremental Releases): Crisp PNG / SVG Gantt export, Quick Task Search & Filter Bar (Ctrl+F), optional baseline variance / "Slipped vs. Baseline" indicator & filter, and native .deb packaging with MIME associations alongside the AppImage.

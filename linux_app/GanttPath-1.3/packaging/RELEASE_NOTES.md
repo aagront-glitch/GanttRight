@@ -7,7 +7,7 @@
   - **Summary Rows Pull-Down (Default: `None (Blank)`):** Placed directly after the name field with plain-language options: `None (Blank)`, `Compute Using Formula`, `Sum (Total of Subtasks)`, `Average (Mean of Subtasks)`, `Minimum (Lowest / Earliest Subtask)`, `Maximum (Highest / Latest Subtask)`, `Count (Number of Subtasks)`, `Any Yes (Yes if Any Subtask is Yes)`, and `All Yes (Yes if Every Subtask is Yes)`.
   - **Field Types:** `Date`, `Duration`, `Text`, `Flag`, and `Number`.
   - **Formula Engine:** Safe zero-`eval` parser/evaluator with optional leading `=`, standard arithmetic/comparison/logical/text operators, MS Project custom field functions (Conditional, Project & Date/Time, Conversion, Math, Text), field/function insert menus, live preview, and cycle detection.
-  - **Persistence & Columns:** Toggleable/reorderable Task Sheet columns with summary row rollups, saved in MSPDI XML (`<GanttPathCustomFields>` including `summary`), and exported to CSV.
+  - **Persistence & Columns:** Toggleable/reorderable Task Sheet columns with summary row rollups, saved in strict MSPDI 2007 XML (`<ExtendedAttributes>` values + lossless XML processing instruction for formulas & `summary` rollups), and exported to CSV.
 - **Linux & macOS (Run from Source) Support (`run.sh`, `ganttcraft/main.py`):**
   - Runs natively on **Linux** (Wayland/X11 + standalone AppImage) and **macOS** (Apple Silicon M1–M4 & Intel, running directly from Python source via `./run.sh` with Qt's native Cocoa backend—no `.dmg` required).
 - **Headless CLI — Linux & macOS (`ganttpath`, `ganttcraft/cli.py`):**
@@ -18,7 +18,7 @@
   - Auto-detects the system locale on startup; switch anytime in **File → Options → Language** or via CLI (`./ganttpath --lang es info plan.xml`, `./ganttpath lang list`, `./ganttpath lang set <code>`).
   - Optional custom/community JSON packs can be installed with `./ganttpath lang install <file.json>` into `~/.config/ganttcraft/locales/` (missing keys fall back to English).
   - File schema tags, formula function names, CLI command names, and `--json` keys stay in English for portability.
-- **Verification:** `63/63` unit & regression tests passing (including `tests/test_cli.py`, `tests/test_custom_fields.py`, and `tests/test_i18n.py`).
+- **Verification:** `64/64` unit & regression tests passing (including `tests/test_cli.py`, `tests/test_custom_fields.py`, `tests/test_i18n.py`, and strict MSPDI Microsoft Project compatibility checks in `tests/test_io_and_config.py`).
 
 ## Carried Forward from 1.2.3 & 1.1.0
 - Time-phased **Resource Usage** & **Task Usage** grids (Day / Week / Month, Hours / Units %, overallocation filter, CSV export).

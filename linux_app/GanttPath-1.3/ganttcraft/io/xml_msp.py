@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import re
 import xml.etree.ElementTree as ET
-from datetime import datetime
-from typing import Dict, Optional
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.calendar import Calendar, CalendarException, STANDARD_SHIFTS, TimeRange, default_standard_calendar
-from ..core.custom_fields import CustomFieldDef, CustomFieldType, MAX_CUSTOM_FIELDS, SummaryRowAction
+from ..core.custom_fields import (
+    CustomFieldDef,
+    CustomFieldType,
+    MAX_CUSTOM_FIELDS,
+    SummaryRowAction,
+    evaluate_custom_field,
+)
 from ..core.models import (
     Assignment,
     BaselineRecord,
@@ -86,6 +94,179 @@ def _msp_daytype_to_py_weekday(day_type: int) -> Optional[int]:
 _ISO_DUR_RE = re.compile(
     r"^(-)?P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$"
 )
+_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_GP_CF_PI_RE = re.compile(r"<\?ganttpath-custom-fields\s+([A-Za-z0-9+/=\s]+)\?>")
+
+# Official Microsoft Project PjField / MSPDI FieldIDs for Task Custom Fields
+_MSP_TEXT_FIELDS: List[Tuple[int, str]] = [
+    (188743731, "Text1"),
+    (188743734, "Text2"),
+    (188743737, "Text3"),
+    (188743740, "Text4"),
+    (188743743, "Text5"),
+    (188743746, "Text6"),
+    (188743747, "Text7"),
+    (188743748, "Text8"),
+    (188743749, "Text9"),
+    (188743750, "Text10"),
+    *[(188743997 + i, f"Text{11 + i}") for i in range(20)],
+]
+_MSP_NUMBER_FIELDS: List[Tuple[int, str]] = [
+    *[(188743767 + i, f"Number{1 + i}") for i in range(5)],
+    *[(188743982 + i, f"Number{6 + i}") for i in range(15)],
+]
+_MSP_DATE_FIELDS: List[Tuple[int, str]] = [
+    *[(188743945 + i, f"Date{1 + i}") for i in range(10)],
+]
+_MSP_DURATION_FIELDS: List[Tuple[int, str]] = [
+    *[(188743783 + i, f"Duration{1 + i}") for i in range(3)],
+    *[(188743955 + i, f"Duration{4 + i}") for i in range(7)],
+]
+_MSP_FLAG_FIELDS: List[Tuple[int, str]] = [
+    *[(188743752 + i, f"Flag{1 + i}") for i in range(10)],
+    *[(188743972 + i, f"Flag{11 + i}") for i in range(10)],
+]
+
+_MSP_FIELD_POOLS: Dict[CustomFieldType, List[Tuple[int, str]]] = {
+    CustomFieldType.TEXT: _MSP_TEXT_FIELDS,
+    CustomFieldType.NUMBER: _MSP_NUMBER_FIELDS,
+    CustomFieldType.DATE: _MSP_DATE_FIELDS,
+    CustomFieldType.DURATION: _MSP_DURATION_FIELDS,
+    CustomFieldType.FLAG: _MSP_FLAG_FIELDS,
+}
+
+# MSPDI ExtendedAttribute CalculationType: 0=None, 1=Rollup, 2=Calculation
+# MSPDI ExtendedAttribute RollupType: 0=Max/OR, 1=Min/AND, 2=CountAll, 3=Sum, 4=Avg
+_SUMMARY_TO_MSP_ROLLUP: Dict[SummaryRowAction, Tuple[int, int]] = {
+    SummaryRowAction.NONE: (0, 0),
+    SummaryRowAction.FORMULA: (2, 0),
+    SummaryRowAction.SUM: (1, 3),
+    SummaryRowAction.AVERAGE: (1, 4),
+    SummaryRowAction.MIN: (1, 1),
+    SummaryRowAction.MAX: (1, 0),
+    SummaryRowAction.COUNT: (1, 2),
+    SummaryRowAction.ANY_YES: (1, 0),
+    SummaryRowAction.ALL_YES: (1, 1),
+}
+
+
+def _clean_xml_text(value: str) -> str:
+    """Strip illegal XML 1.0 control characters so MS Project never rejects text fields."""
+    return _XML_CTRL_RE.sub("", value or "")
+
+
+def _allocate_msp_custom_fields(
+    custom_fields: List[CustomFieldDef],
+) -> List[Tuple[CustomFieldDef, int, str, CustomFieldType]]:
+    """Assign each GanttPath custom field a unique, official MS Project Task FieldID."""
+    used_ids: set[int] = set()
+    allocated: List[Tuple[CustomFieldDef, int, str, CustomFieldType]] = []
+    for cf in custom_fields[:MAX_CUSTOM_FIELDS]:
+        assigned: Optional[Tuple[int, str, CustomFieldType]] = None
+        for fid, fname in _MSP_FIELD_POOLS.get(cf.field_type, _MSP_TEXT_FIELDS):
+            if fid not in used_ids:
+                assigned = (fid, fname, cf.field_type)
+                break
+        if assigned is None:
+            # Overflow beyond MS Project's native slot count (e.g. >10 Dates) maps to Text1..Text30
+            for fid, fname in _MSP_TEXT_FIELDS:
+                if fid not in used_ids:
+                    assigned = (fid, fname, CustomFieldType.TEXT)
+                    break
+        if assigned is not None:
+            used_ids.add(assigned[0])
+            allocated.append((cf, assigned[0], assigned[1], assigned[2]))
+    return allocated
+
+
+def _format_msp_cf_value(val: Any, msp_type: CustomFieldType) -> Optional[str]:
+    """Format an evaluated GanttPath custom field value for MS Project MSPDI XML."""
+    if val is None or val == "":
+        return None
+    s = _clean_xml_text(str(val))
+    if s.startswith("#"):
+        return None
+    if msp_type == CustomFieldType.FLAG:
+        if isinstance(val, bool):
+            return "1" if val else "0"
+        return "1" if s.strip().lower() in ("1", "true", "yes", "y") else "0"
+    if msp_type == CustomFieldType.DATE:
+        if isinstance(val, datetime):
+            return _fmt_dt(val)
+        if isinstance(val, date):
+            return f"{val.isoformat()}T09:00:00"
+        parsed = _parse_dt(s)
+        return _fmt_dt(parsed) if parsed else None
+    if msp_type == CustomFieldType.DURATION:
+        if isinstance(val, (int, float)):
+            return format_iso_duration(int(round(float(val))))
+        if _ISO_DUR_RE.match(s):
+            return s
+        return format_iso_duration(parse_iso_duration_minutes(s))
+    if msp_type == CustomFieldType.NUMBER:
+        try:
+            num = float(val)
+            return str(int(num)) if num.is_integer() else f"{num:.6f}".rstrip("0").rstrip(".")
+        except (TypeError, ValueError):
+            return None
+    if isinstance(val, datetime):
+        return _fmt_dt(val)
+    if isinstance(val, bool):
+        return "Yes" if val else "No"
+    return s
+
+
+def _encode_cf_pi(custom_fields: List[CustomFieldDef]) -> str:
+    payload = [
+        {
+            "id": cf.field_id,
+            "name": cf.name,
+            "type": cf.field_type.value,
+            "summary": cf.summary_action.value,
+            "formula": cf.formula,
+        }
+        for cf in custom_fields[:MAX_CUSTOM_FIELDS]
+    ]
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return base64.b64encode(raw).decode("ascii")
+
+
+def _decode_cf_pi(xml_text: str) -> List[CustomFieldDef]:
+    match = _GP_CF_PI_RE.search(xml_text)
+    if not match:
+        return []
+    try:
+        data = json.loads(base64.b64decode("".join(match.group(1).split())).decode("utf-8"))
+        if not isinstance(data, list):
+            return []
+        result: List[CustomFieldDef] = []
+        for item in data:
+            if len(result) >= MAX_CUSTOM_FIELDS or not isinstance(item, dict):
+                break
+            fid = str(item.get("id") or "").strip()
+            fname = str(item.get("name") or "").strip()
+            if not fid or not fname:
+                continue
+            try:
+                ftype = CustomFieldType(str(item.get("type") or "text").strip().lower())
+            except ValueError:
+                ftype = CustomFieldType.TEXT
+            try:
+                sact = SummaryRowAction(str(item.get("summary") or "none").strip().lower())
+            except ValueError:
+                sact = SummaryRowAction.NONE
+            result.append(
+                CustomFieldDef(
+                    field_id=fid,
+                    name=fname,
+                    field_type=ftype,
+                    formula=str(item.get("formula") or ""),
+                    summary_action=sact,
+                )
+            )
+        return result
+    except (ValueError, UnicodeDecodeError, TypeError):
+        return []
 
 
 def _local_tag(tag: str) -> str:
@@ -167,6 +348,7 @@ def _compute_outline_number(wbs: str, outline_level: int, fallback_id: int) -> s
 def import_msp_xml(xml_text: str) -> Project:
     """Parse an MS Project XML (MSPDI 2007) document into a GanttPath Project."""
     root = ET.fromstring(xml_text)
+    pi_custom_fields = _decode_cf_pi(xml_text)
     project = Project(
         title=_child_text(root, "Title") or _child_text(root, "Name") or "Imported Project",
         author=_child_text(root, "Author"),
@@ -252,6 +434,32 @@ def import_msp_xml(xml_text: str) -> Project:
                                     cal.weekly_ranges[py_wd] = parsed_ranges if parsed_ranges else list(STANDARD_SHIFTS)
                                 else:
                                     cal.weekly_ranges[py_wd] = []
+                # Also parse MSPDI 2007 <Exceptions><Exception> blocks
+                excs_el = _child_elem(c_el, "Exceptions")
+                if excs_el is not None:
+                    for ex_el in excs_el:
+                        if _local_tag(ex_el.tag) != "Exception":
+                            continue
+                        is_working = _child_text(ex_el, "DayWorking", "0") == "1"
+                        if is_working:
+                            continue
+                        tp_el = _child_elem(ex_el, "TimePeriod")
+                        if tp_el is None:
+                            continue
+                        fdt = _parse_dt(_child_text(tp_el, "FromDate"))
+                        tdt = _parse_dt(_child_text(tp_el, "ToDate")) or fdt
+                        if fdt:
+                            ex_name = _child_text(ex_el, "Name") or "Holiday"
+                            cal.exceptions.append(
+                                CalendarException(
+                                    name=ex_name,
+                                    start_date=fdt.date(),
+                                    end_date=tdt.date() if tdt else fdt.date(),
+                                    working=False,
+                                )
+                            )
+                            if fdt.date() not in project.custom_holidays:
+                                project.custom_holidays.append(fdt.date())
                 if is_base:
                     project.calendars[cal_id] = cal
 
@@ -430,6 +638,10 @@ def import_msp_xml(xml_text: str) -> Project:
                     )
                 )
 
+    if pi_custom_fields:
+        # Prefer lossless XML processing instruction metadata when present
+        project.custom_fields = pi_custom_fields[:MAX_CUSTOM_FIELDS]
+
     Scheduler(project).schedule()
     return project
 
@@ -446,7 +658,7 @@ def export_msp_xml(project: Project, duration_unit: str = "days") -> str:
 
     def sub(parent: ET.Element, tag: str, text: str) -> ET.Element:
         el = ET.SubElement(parent, f"{{{MSP_NS}}}{tag}")
-        el.text = text
+        el.text = _clean_xml_text(text)
         return el
 
     dur_fmt = str(UNIT_TO_DURATION_FORMAT.get(duration_unit, 7))
@@ -487,7 +699,21 @@ def export_msp_xml(project: Project, duration_unit: str = "days") -> str:
     if project.status_date:
         sub(root, "StatusDate", _fmt_dt(project.status_date))
 
-    # Calendars section (must precede Tasks in mspdi_pj12.xsd)
+    # Allocate valid MS Project Task Custom Field IDs (up to 30) and emit <ExtendedAttributes>
+    # strictly before <Calendars> per mspdi_pj12.xsd
+    allocated_cfs = _allocate_msp_custom_fields(project.custom_fields)
+    if allocated_cfs:
+        eas_el = ET.SubElement(root, f"{{{MSP_NS}}}ExtendedAttributes")
+        for cf, fid, fname, _msp_type in allocated_cfs:
+            calc_type, rollup_type = _SUMMARY_TO_MSP_ROLLUP.get(cf.summary_action, (0, 0))
+            ea_el = ET.SubElement(eas_el, f"{{{MSP_NS}}}ExtendedAttribute")
+            sub(ea_el, "FieldID", str(fid))
+            sub(ea_el, "FieldName", fname)
+            sub(ea_el, "Alias", cf.name)
+            sub(ea_el, "RollupType", str(rollup_type))
+            sub(ea_el, "CalculationType", str(calc_type))
+
+    # Calendars section (must follow ExtendedAttributes and precede Tasks in mspdi_pj12.xsd)
     cal_id_to_uid: Dict[str, str] = {}
     cals_el = ET.SubElement(root, f"{{{MSP_NS}}}Calendars")
     cal_list = list(project.calendars.values()) or [default_standard_calendar()]
@@ -514,24 +740,34 @@ def export_msp_xml(project: Project, duration_unit: str = "days") -> str:
                     wt_el = ET.SubElement(wt_list, f"{{{MSP_NS}}}WorkingTime")
                     sub(wt_el, "FromTime", _fmt_time(rng.start.hour, rng.start.minute))
                     sub(wt_el, "ToTime", _fmt_time(rng.end.hour, rng.end.minute))
-        # Export holiday exceptions
-        exc_dates = set(project.custom_holidays)
+        # Export holiday exceptions using MSPDI 2007 <Exceptions><Exception> block
+        exc_entries: List[Tuple[str, date, date]] = []
+        seen_exc_dates: set[date] = set()
         for exc in c.exceptions:
             if not exc.working:
-                wd_el = ET.SubElement(wdays_el, f"{{{MSP_NS}}}WeekDay")
-                sub(wd_el, "DayType", "0")
-                sub(wd_el, "DayWorking", "0")
-                tp_el = ET.SubElement(wd_el, f"{{{MSP_NS}}}TimePeriod")
-                sub(tp_el, "FromDate", f"{exc.start_date.isoformat()}T00:00:00")
-                sub(tp_el, "ToDate", f"{exc.end_date.isoformat()}T23:59:00")
-                exc_dates.discard(exc.start_date)
-        for hol in sorted(exc_dates):
-            wd_el = ET.SubElement(wdays_el, f"{{{MSP_NS}}}WeekDay")
-            sub(wd_el, "DayType", "0")
-            sub(wd_el, "DayWorking", "0")
-            tp_el = ET.SubElement(wd_el, f"{{{MSP_NS}}}TimePeriod")
-            sub(tp_el, "FromDate", f"{hol.isoformat()}T00:00:00")
-            sub(tp_el, "ToDate", f"{hol.isoformat()}T23:59:00")
+                exc_entries.append((exc.name or "Holiday", exc.start_date, exc.end_date))
+                seen_exc_dates.add(exc.start_date)
+        for hol in sorted(set(project.custom_holidays)):
+            if hol not in seen_exc_dates:
+                exc_entries.append(("Holiday", hol, hol))
+        if exc_entries:
+            excs_el = ET.SubElement(c_el, f"{{{MSP_NS}}}Exceptions")
+            for exc_name, s_dt, e_dt in exc_entries:
+                ex_el = ET.SubElement(excs_el, f"{{{MSP_NS}}}Exception")
+                sub(ex_el, "EnteredByOccurrences", "0")
+                tp_el = ET.SubElement(ex_el, f"{{{MSP_NS}}}TimePeriod")
+                sub(tp_el, "FromDate", f"{s_dt.isoformat()}T00:00:00")
+                sub(tp_el, "ToDate", f"{e_dt.isoformat()}T23:59:00")
+                sub(ex_el, "Occurrences", "1")
+                sub(ex_el, "Name", exc_name)
+                sub(ex_el, "Type", "1")
+                sub(ex_el, "Period", "1")
+                sub(ex_el, "DaysOfWeek", "0")
+                sub(ex_el, "MonthItem", "0")
+                sub(ex_el, "MonthPosition", "0")
+                sub(ex_el, "Month", "0")
+                sub(ex_el, "MonthDay", "0")
+                sub(ex_el, "DayWorking", "0")
 
     # Tasks section (strict mspdi_pj12.xsd child ordering)
     tasks_el = ET.SubElement(root, f"{{{MSP_NS}}}Tasks")
@@ -568,6 +804,8 @@ def export_msp_xml(project: Project, duration_unit: str = "days") -> str:
     if project.notes:
         sub(t0, "Notes", project.notes)
 
+    valid_task_uids = {t.id for t in project.tasks if t.id > 0}
+    prev_outline_level = 0
     for idx, task in enumerate(project.tasks, start=1):
         t_el = ET.SubElement(tasks_el, f"{{{MSP_NS}}}Task")
         sub(t_el, "UID", str(task.id))
@@ -577,13 +815,18 @@ def export_msp_xml(project: Project, duration_unit: str = "days") -> str:
         sub(t_el, "IsNull", "0")
         sub(t_el, "WBS", task.wbs)
         sub(t_el, "OutlineNumber", _compute_outline_number(task.wbs, task.outline_level, idx))
-        sub(t_el, "OutlineLevel", str(task.outline_level + 1))
-        sub(t_el, "Priority", str(task.priority))
-        if task.early_start:
-            sub(t_el, "Start", _fmt_dt(task.early_start))
-        if task.early_finish:
-            sub(t_el, "Finish", _fmt_dt(task.early_finish))
-        sub(t_el, "Duration", format_iso_duration(task.effective_duration_minutes()))
+        # MS Project requires OutlineLevel >= 1 and rejects jumps > +1 from previous task
+        msp_outline_level = max(1, min(task.outline_level + 1, prev_outline_level + 1))
+        prev_outline_level = msp_outline_level
+        sub(t_el, "OutlineLevel", str(msp_outline_level))
+        sub(t_el, "Priority", str(max(0, min(1000, int(task.priority)))))
+        t_start = task.early_start or project.start_date
+        t_finish = t_start if task.milestone else (task.early_finish or t_start)
+        if t_finish < t_start:
+            t_finish = t_start
+        sub(t_el, "Start", _fmt_dt(t_start))
+        sub(t_el, "Finish", _fmt_dt(t_finish))
+        sub(t_el, "Duration", format_iso_duration(0 if task.milestone else task.effective_duration_minutes()))
         sub(t_el, "DurationFormat", dur_fmt)
         sub(t_el, "Work", format_iso_duration(task.work_minutes))
         sub(t_el, "EffortDriven", "1" if task.effort_driven else "0")
@@ -601,11 +844,12 @@ def export_msp_xml(project: Project, duration_unit: str = "days") -> str:
         sub(t_el, "FreeSlack", str(int(task.free_slack_minutes) * 10))
         sub(t_el, "TotalSlack", str(int(task.total_slack_minutes) * 10))
         sub(t_el, "FixedCost", f"{task.fixed_cost:.2f}")
-        sub(t_el, "PercentComplete", str(task.percent_complete))
+        sub(t_el, "PercentComplete", str(max(0, min(100, int(task.percent_complete)))))
         sub(t_el, "ConstraintType", str(CONSTRAINT_TO_INT.get(task.constraint_type, 0)))
         sub(t_el, "CalendarUID", cal_id_to_uid.get(task.calendar_id or "", "-1"))
-        if task.constraint_date:
-            sub(t_el, "ConstraintDate", _fmt_dt(task.constraint_date))
+        if task.constraint_type not in (ConstraintType.ASAP, ConstraintType.ALAP):
+            c_date = task.constraint_date or t_start
+            sub(t_el, "ConstraintDate", _fmt_dt(c_date))
         if task.deadline:
             sub(t_el, "Deadline", _fmt_dt(task.deadline))
         if task.leveling_delay_minutes:
@@ -614,12 +858,28 @@ def export_msp_xml(project: Project, duration_unit: str = "days") -> str:
         if task.notes:
             sub(t_el, "Notes", task.notes)
         for dep in task.dependencies:
+            if dep.predecessor_id not in valid_task_uids or dep.predecessor_id == task.id:
+                continue
             link_el = ET.SubElement(t_el, f"{{{MSP_NS}}}PredecessorLink")
             sub(link_el, "PredecessorUID", str(dep.predecessor_id))
             sub(link_el, "Type", str(LINK_TO_INT.get(dep.link_type, 1)))
             sub(link_el, "CrossProject", "0")
             sub(link_el, "LinkLag", str(int(dep.lag_minutes) * 10))
             sub(link_el, "LagFormat", dur_fmt)
+        # Export computed task custom field values as valid MSPDI <ExtendedAttribute> elements
+        for cf, fid, _fname, msp_type in allocated_cfs:
+            try:
+                raw_val = evaluate_custom_field(cf, task, project)
+            except Exception:
+                continue
+            formatted = _format_msp_cf_value(raw_val, msp_type)
+            if formatted is None:
+                continue
+            ea_el = ET.SubElement(t_el, f"{{{MSP_NS}}}ExtendedAttribute")
+            sub(ea_el, "FieldID", str(fid))
+            sub(ea_el, "Value", formatted)
+            if msp_type == CustomFieldType.DURATION:
+                sub(ea_el, "DurationFormat", dur_fmt)
         # Export saved Baselines 0..9 in MSPDI format
         for slot in sorted(project.baselines.keys()):
             snap = project.baselines[slot].tasks.get(task.id)
@@ -659,36 +919,28 @@ def export_msp_xml(project: Project, duration_unit: str = "days") -> str:
         if res.notes:
             sub(r_el, "Notes", res.notes)
 
-    # Assignments section
+    # Assignments section (final element inside <Project> per mspdi_pj12.xsd)
+    valid_res_uids = {r.id for r in project.resources if r.id > 0}
     asn_el = ET.SubElement(root, f"{{{MSP_NS}}}Assignments")
     for asn in project.assignments:
+        if asn.task_id not in valid_task_uids or asn.resource_id not in valid_res_uids:
+            continue
         a_el = ET.SubElement(asn_el, f"{{{MSP_NS}}}Assignment")
         sub(a_el, "UID", str(asn.id))
         sub(a_el, "TaskUID", str(asn.task_id))
         sub(a_el, "ResourceUID", str(asn.resource_id))
+        # mspdi_pj12.xsd requires <Cost> before <Units>, <Work>, and <WorkContour>
+        if asn.fixed_cost:
+            sub(a_el, "Cost", f"{asn.fixed_cost:.2f}")
         sub(a_el, "Units", f"{asn.units:.2f}")
         if asn.work_minutes is not None:
             sub(a_el, "Work", format_iso_duration(asn.work_minutes))
         sub(a_el, "WorkContour", str(CONTOUR_TO_INT.get(asn.contour, 0)))
-        if asn.fixed_cost:
-            sub(a_el, "Cost", f"{asn.fixed_cost:.2f}")
-
-    # GanttPath Task Custom Fields definitions (up to 30, tasks only)
-    if project.custom_fields:
-        cfs_el = ET.SubElement(root, f"{{{MSP_NS}}}GanttPathCustomFields")
-        for cf in project.custom_fields[:MAX_CUSTOM_FIELDS]:
-            cf_el = ET.SubElement(
-                cfs_el,
-                f"{{{MSP_NS}}}CustomField",
-                {
-                    "id": cf.field_id,
-                    "name": cf.name,
-                    "type": cf.field_type.value,
-                    "summary": cf.summary_action.value,
-                },
-            )
-            f_el = ET.SubElement(cf_el, f"{{{MSP_NS}}}Formula")
-            f_el.text = cf.formula
 
     ET.indent(root, space="  ")
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
+    header = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    # Store lossless GanttPath custom field metadata in an XML processing instruction
+    # (ignored by Microsoft Project, 100% compliant with mspdi_pj12.xsd).
+    if project.custom_fields:
+        header += f"<?ganttpath-custom-fields {_encode_cf_pi(project.custom_fields)}?>\n"
+    return header + ET.tostring(root, encoding="unicode")

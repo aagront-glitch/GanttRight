@@ -1,5 +1,6 @@
 import {
   evaluateAndFormatCustomField,
+  evaluateCustomField,
   MAX_CUSTOM_FIELDS,
   type CustomFieldDef,
   type CustomFieldType,
@@ -503,9 +504,94 @@ export interface ExportOptions {
   afternoonEnd?: string;
 }
 
+const MSP_TEXT_FIELDS: Array<[number, string]> = [
+  [188743731, 'Text1'], [188743734, 'Text2'], [188743737, 'Text3'], [188743740, 'Text4'], [188743743, 'Text5'],
+  [188743746, 'Text6'], [188743747, 'Text7'], [188743748, 'Text8'], [188743749, 'Text9'], [188743750, 'Text10'],
+  ...Array.from({ length: 20 }, (_, i): [number, string] => [188743997 + i, `Text${11 + i}`]),
+];
+const MSP_NUMBER_FIELDS: Array<[number, string]> = [
+  ...Array.from({ length: 5 }, (_, i): [number, string] => [188743767 + i, `Number${1 + i}`]),
+  ...Array.from({ length: 15 }, (_, i): [number, string] => [188743982 + i, `Number${6 + i}`]),
+];
+const MSP_DATE_FIELDS: Array<[number, string]> = Array.from({ length: 10 }, (_, i): [number, string] => [188743945 + i, `Date${1 + i}`]);
+const MSP_DURATION_FIELDS: Array<[number, string]> = [
+  ...Array.from({ length: 3 }, (_, i): [number, string] => [188743783 + i, `Duration${1 + i}`]),
+  ...Array.from({ length: 7 }, (_, i): [number, string] => [188743955 + i, `Duration${4 + i}`]),
+];
+const MSP_FLAG_FIELDS: Array<[number, string]> = [
+  ...Array.from({ length: 10 }, (_, i): [number, string] => [188743752 + i, `Flag${1 + i}`]),
+  ...Array.from({ length: 10 }, (_, i): [number, string] => [188743972 + i, `Flag${11 + i}`]),
+];
+const MSP_FIELD_POOLS: Record<CustomFieldType, Array<[number, string]>> = {
+  text: MSP_TEXT_FIELDS,
+  number: MSP_NUMBER_FIELDS,
+  date: MSP_DATE_FIELDS,
+  duration: MSP_DURATION_FIELDS,
+  flag: MSP_FLAG_FIELDS,
+};
+const SUMMARY_TO_MSP_ROLLUP: Record<SummaryRowAction, [number, number]> = {
+  none: [0, 0],
+  formula: [2, 0],
+  sum: [1, 3],
+  average: [1, 4],
+  min: [1, 1],
+  max: [1, 0],
+  count: [1, 2],
+  any_yes: [1, 0],
+  all_yes: [1, 1],
+};
+
+function encodeCfPi(customFields: CustomFieldDef[]): string {
+  const payload = customFields.slice(0, MAX_CUSTOM_FIELDS).map((cf) => ({
+    id: cf.fieldId,
+    name: cf.name,
+    type: cf.fieldType,
+    summary: cf.summaryAction ?? 'none',
+    formula: cf.formula,
+  }));
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function decodeCfPi(xmlText: string): CustomFieldDef[] {
+  const m = xmlText.match(/<\?ganttpath-custom-fields\s+([A-Za-z0-9+/=\s]+)\?>/);
+  if (!m) return [];
+  try {
+    const bin = atob(m[1].replace(/\s+/g, ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    if (!Array.isArray(data)) return [];
+    const validTypes: CustomFieldType[] = ['date', 'duration', 'text', 'flag', 'number'];
+    const validActions: SummaryRowAction[] = ['none', 'formula', 'sum', 'average', 'min', 'max', 'count', 'any_yes', 'all_yes'];
+    const out: CustomFieldDef[] = [];
+    for (const item of data) {
+      if (out.length >= MAX_CUSTOM_FIELDS || !item || typeof item !== 'object') break;
+      const fid = String(item.id ?? '').trim();
+      const fname = String(item.name ?? '').trim();
+      if (!fid || !fname) continue;
+      const ftRaw = String(item.type ?? 'text').trim().toLowerCase() as CustomFieldType;
+      const saRaw = String(item.summary ?? 'none').trim().toLowerCase() as SummaryRowAction;
+      out.push({
+        fieldId: fid,
+        name: fname,
+        fieldType: validTypes.includes(ftRaw) ? ftRaw : 'text',
+        summaryAction: validActions.includes(saRaw) ? saRaw : 'none',
+        formula: String(item.formula ?? ''),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions = {}): string {
+  const cleanXml = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
   const esc = (s: string) =>
-    s
+    cleanXml(s)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -529,8 +615,30 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
   const finishDt = addWorkingDaysToDate(scheduled.startDate, maxFinishDay, scheduled.holidays, workingWeekdays);
   const statusDt = addWorkingDaysToDate(scheduled.startDate, scheduled.statusDateDay || 0, scheduled.holidays, workingWeekdays);
 
+  // Allocate valid MS Project Task Custom Field IDs (up to 30)
+  const usedCfIds = new Set<number>();
+  const allocatedCfs: Array<{ cf: CustomFieldDef; fieldId: number; fieldName: string; mspType: CustomFieldType }> = [];
+  for (const cf of (scheduled.customFields ?? []).slice(0, MAX_CUSTOM_FIELDS)) {
+    let pick: [number, string, CustomFieldType] | null = null;
+    for (const [fid, fname] of MSP_FIELD_POOLS[cf.fieldType] ?? MSP_TEXT_FIELDS) {
+      if (!usedCfIds.has(fid)) { pick = [fid, fname, cf.fieldType]; break; }
+    }
+    if (!pick) {
+      for (const [fid, fname] of MSP_TEXT_FIELDS) {
+        if (!usedCfIds.has(fid)) { pick = [fid, fname, 'text']; break; }
+      }
+    }
+    if (pick) {
+      usedCfIds.add(pick[0]);
+      allocatedCfs.push({ cf, fieldId: pick[0], fieldName: pick[1], mspType: pick[2] });
+    }
+  }
+
   const lines = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+    ...(scheduled.customFields && scheduled.customFields.length > 0
+      ? [`<?ganttpath-custom-fields ${encodeCfPi(scheduled.customFields)}?>`]
+      : []),
     `<Project xmlns="${MSP_NS}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${MSP_SCHEMA_LOC}">`,
     '  <SaveVersion>12</SaveVersion>',
     `  <Name>${esc(scheduled.title)}.xml</Name>`,
@@ -558,14 +666,34 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
     '  <EditableActualCosts>0</EditableActualCosts>',
     '  <HonorConstraints>0</HonorConstraints>',
     ...(scheduled.statusDateDay ? [`  <StatusDate>${fmtIsoDateTime(statusDt, 9, 0)}</StatusDate>`] : []),
+  ];
+
+  if (allocatedCfs.length > 0) {
+    lines.push('  <ExtendedAttributes>');
+    for (const entry of allocatedCfs) {
+      const [calcType, rollupType] = SUMMARY_TO_MSP_ROLLUP[entry.cf.summaryAction ?? 'none'] ?? [0, 0];
+      lines.push(
+        '    <ExtendedAttribute>',
+        `      <FieldID>${entry.fieldId}</FieldID>`,
+        `      <FieldName>${entry.fieldName}</FieldName>`,
+        `      <Alias>${esc(entry.cf.name)}</Alias>`,
+        `      <RollupType>${rollupType}</RollupType>`,
+        `      <CalculationType>${calcType}</CalculationType>`,
+        '    </ExtendedAttribute>'
+      );
+    }
+    lines.push('  </ExtendedAttributes>');
+  }
+
+  lines.push(
     '  <Calendars>',
     '    <Calendar>',
     '      <UID>1</UID>',
     '      <Name>Standard</Name>',
     '      <IsBaseCalendar>1</IsBaseCalendar>',
     '      <BaseCalendarUID>-1</BaseCalendarUID>',
-    '      <WeekDays>',
-  ];
+    '      <WeekDays>'
+  );
 
   // MSPDI DayType: 1=Sun, 2=Mon .. 7=Sat
   const activeSet = new Set(workingWeekdays);
@@ -582,14 +710,30 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
     }
     lines.push('        </WeekDay>');
   }
-  for (const hol of scheduled.holidays) {
-    lines.push('        <WeekDay>');
-    lines.push('          <DayType>0</DayType>');
-    lines.push('          <DayWorking>0</DayWorking>');
-    lines.push(`          <TimePeriod><FromDate>${hol}T00:00:00</FromDate><ToDate>${hol}T23:59:00</ToDate></TimePeriod>`);
-    lines.push('        </WeekDay>');
+  lines.push('      </WeekDays>');
+  if (scheduled.holidays.length > 0) {
+    lines.push('      <Exceptions>');
+    for (const hol of scheduled.holidays) {
+      lines.push(
+        '        <Exception>',
+        '          <EnteredByOccurrences>0</EnteredByOccurrences>',
+        `          <TimePeriod><FromDate>${hol}T00:00:00</FromDate><ToDate>${hol}T23:59:00</ToDate></TimePeriod>`,
+        '          <Occurrences>1</Occurrences>',
+        '          <Name>Holiday</Name>',
+        '          <Type>1</Type>',
+        '          <Period>1</Period>',
+        '          <DaysOfWeek>0</DaysOfWeek>',
+        '          <MonthItem>0</MonthItem>',
+        '          <MonthPosition>0</MonthPosition>',
+        '          <Month>0</Month>',
+        '          <MonthDay>0</MonthDay>',
+        '          <DayWorking>0</DayWorking>',
+        '        </Exception>'
+      );
+    }
+    lines.push('      </Exceptions>');
   }
-  lines.push('      </WeekDays>', '    </Calendar>', '  </Calendars>', '  <Tasks>');
+  lines.push('    </Calendar>', '  </Calendars>', '  <Tasks>');
 
   // Synthetic UID 0 project summary task per MSPDI 2007
   const leafTasks = scheduled.tasks.filter((t) => !t.summary && !t.milestone);
@@ -624,13 +768,20 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
   );
 
   // Strict MSPDI 2007 Task child ordering
+  const validTaskUids = new Set(scheduled.tasks.filter((tk) => tk.id > 0).map((tk) => tk.id));
+  let prevOutlineLevel = 0;
   scheduled.tasks.forEach((t, idx) => {
     const tStart = addWorkingDaysToDate(scheduled.startDate, t.earlyStartDay, scheduled.holidays, workingWeekdays);
-    const tFinish = addWorkingDaysToDate(scheduled.startDate, t.earlyFinishDay, scheduled.holidays, workingWeekdays);
+    const tFinishRaw = addWorkingDaysToDate(scheduled.startDate, t.earlyFinishDay, scheduled.holidays, workingWeekdays);
+    const tFinish = t.milestone ? tStart : tFinishRaw < tStart ? tStart : tFinishRaw;
     const tLateStart = addWorkingDaysToDate(scheduled.startDate, t.lateStartDay, scheduled.holidays, workingWeekdays);
     const tLateFinish = addWorkingDaysToDate(scheduled.startDate, t.lateFinishDay, scheduled.holidays, workingWeekdays);
     const durMins = t.milestone ? 0 : Math.round(t.durationDays * minsPerDay);
     const slackTenths = Math.round(t.totalSlackDays * minsPerDay * 10);
+    const mspOutlineLevel = Math.max(1, Math.min(t.outlineLevel + 1, prevOutlineLevel + 1));
+    prevOutlineLevel = mspOutlineLevel;
+    const tStartIso = fmtIsoDateTime(tStart, 9, 0);
+    const tFinishIso = fmtIsoDateTime(tFinish, t.milestone ? 9 : 18, 0);
 
     lines.push('    <Task>');
     lines.push(`      <UID>${t.id}</UID>`);
@@ -640,10 +791,10 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
     lines.push('      <IsNull>0</IsNull>');
     lines.push(`      <WBS>${esc(t.wbs)}</WBS>`);
     lines.push(`      <OutlineNumber>${esc(t.wbs || String(idx + 1))}</OutlineNumber>`);
-    lines.push(`      <OutlineLevel>${t.outlineLevel + 1}</OutlineLevel>`);
-    lines.push(`      <Priority>${t.priority}</Priority>`);
-    lines.push(`      <Start>${fmtIsoDateTime(tStart, 9, 0)}</Start>`);
-    lines.push(`      <Finish>${fmtIsoDateTime(tFinish, t.milestone ? 9 : 18, 0)}</Finish>`);
+    lines.push(`      <OutlineLevel>${mspOutlineLevel}</OutlineLevel>`);
+    lines.push(`      <Priority>${Math.max(0, Math.min(1000, Math.round(t.priority)))}</Priority>`);
+    lines.push(`      <Start>${tStartIso}</Start>`);
+    lines.push(`      <Finish>${tFinishIso}</Finish>`);
     lines.push(`      <Duration>${fmtIsoDurationFromMinutes(durMins)}</Duration>`);
     lines.push(`      <DurationFormat>${durFmt}</DurationFormat>`);
     lines.push(`      <Work>${fmtIsoDurationFromMinutes((t.workHours || 0) * 60)}</Work>`);
@@ -651,17 +802,17 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
     lines.push(`      <Milestone>${t.milestone ? 1 : 0}</Milestone>`);
     lines.push(`      <Summary>${t.summary ? 1 : 0}</Summary>`);
     lines.push(`      <Critical>${t.critical ? 1 : 0}</Critical>`);
-    lines.push(`      <EarlyStart>${fmtIsoDateTime(tStart, 9, 0)}</EarlyStart>`);
-    lines.push(`      <EarlyFinish>${fmtIsoDateTime(tFinish, t.milestone ? 9 : 18, 0)}</EarlyFinish>`);
+    lines.push(`      <EarlyStart>${tStartIso}</EarlyStart>`);
+    lines.push(`      <EarlyFinish>${tFinishIso}</EarlyFinish>`);
     lines.push(`      <LateStart>${fmtIsoDateTime(tLateStart, 9, 0)}</LateStart>`);
     lines.push(`      <LateFinish>${fmtIsoDateTime(tLateFinish, t.milestone ? 9 : 18, 0)}</LateFinish>`);
     lines.push(`      <FreeSlack>${slackTenths}</FreeSlack>`);
     lines.push(`      <TotalSlack>${slackTenths}</TotalSlack>`);
-    lines.push(`      <PercentComplete>${t.percentComplete}</PercentComplete>`);
+    lines.push(`      <PercentComplete>${Math.max(0, Math.min(100, Math.round(t.percentComplete)))}</PercentComplete>`);
     lines.push(`      <ConstraintType>${CONSTRAINT_TO_INT[t.constraintType] ?? 0}</ConstraintType>`);
     lines.push('      <CalendarUID>-1</CalendarUID>');
-    if (t.constraintDate) {
-      lines.push(`      <ConstraintDate>${t.constraintDate}T09:00:00</ConstraintDate>`);
+    if (t.constraintType !== 'ASAP' && t.constraintType !== 'ALAP') {
+      lines.push(`      <ConstraintDate>${t.constraintDate ? `${t.constraintDate}T09:00:00` : tStartIso}</ConstraintDate>`);
     }
     if (t.deadline) {
       lines.push(`      <Deadline>${t.deadline}T18:00:00</Deadline>`);
@@ -674,6 +825,7 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
       lines.push(`      <Notes>${esc(t.notes)}</Notes>`);
     }
     for (const d of t.dependencies) {
+      if (!validTaskUids.has(d.predecessorId) || d.predecessorId === t.id) continue;
       lines.push('      <PredecessorLink>');
       lines.push(`        <PredecessorUID>${d.predecessorId}</PredecessorUID>`);
       lines.push(`        <Type>${LINK_TO_INT[d.linkType] ?? 1}</Type>`);
@@ -681,6 +833,50 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
       lines.push(`        <LinkLag>${Math.round(d.lagDays * minsPerDay * 10)}</LinkLag>`);
       lines.push(`        <LagFormat>${durFmt}</LagFormat>`);
       lines.push('      </PredecessorLink>');
+    }
+    // Export computed custom field values as valid MSPDI <ExtendedAttribute> elements
+    for (const entry of allocatedCfs) {
+      try {
+        const rawVal = evaluateCustomField(entry.cf, t, scheduled, undefined, {
+          hoursPerDay: hpd,
+          daysPerWeek: dpw,
+          workingWeekdays,
+        });
+        if (rawVal === null || rawVal === undefined || rawVal === '') continue;
+        const fmtDateOnly = (d: Date) =>
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const sVal = rawVal instanceof Date ? fmtDateOnly(rawVal) : String(rawVal);
+        if (sVal.startsWith('#')) continue;
+        let outVal: string | null = null;
+        if (entry.mspType === 'flag') {
+          outVal = rawVal === true || /^(1|true|yes|y)$/i.test(sVal.trim()) ? '1' : '0';
+        } else if (entry.mspType === 'date') {
+          const iso = rawVal instanceof Date ? fmtDateOnly(rawVal) : sVal.trim().slice(0, 10);
+          outVal = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T09:00:00` : null;
+        } else if (entry.mspType === 'duration') {
+          outVal =
+            typeof rawVal === 'number'
+              ? fmtIsoDurationFromMinutes(Math.max(0, Math.round(rawVal)))
+              : /^PT/i.test(sVal)
+                ? sVal
+                : fmtIsoDurationFromMinutes(parseIsoDurationMinutes(sVal));
+        } else if (entry.mspType === 'number') {
+          const n = Number(rawVal);
+          outVal = Number.isFinite(n) ? (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(6)))) : null;
+        } else {
+          outVal = sVal;
+        }
+        if (outVal === null) continue;
+        lines.push('      <ExtendedAttribute>');
+        lines.push(`        <FieldID>${entry.fieldId}</FieldID>`);
+        lines.push(`        <Value>${esc(outVal)}</Value>`);
+        if (entry.mspType === 'duration') {
+          lines.push(`        <DurationFormat>${durFmt}</DurationFormat>`);
+        }
+        lines.push('      </ExtendedAttribute>');
+      } catch {
+        // Skip errored formula values cleanly
+      }
     }
     // Export saved Baselines (slots 0..9)
     if (scheduled.baselines) {
@@ -703,6 +899,7 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
   });
 
   lines.push('  </Tasks>', '  <Resources>');
+  const validResUids = new Set(scheduled.resources.filter((r) => r.id > 0).map((r) => r.id));
   scheduled.resources.forEach((r, idx) => {
     lines.push('    <Resource>');
     lines.push(`      <UID>${r.id}</UID>`);
@@ -724,6 +921,7 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
 
   lines.push('  </Resources>', '  <Assignments>');
   scheduled.assignments.forEach((a) => {
+    if (!validTaskUids.has(a.taskId) || !validResUids.has(a.resourceId)) return;
     lines.push('    <Assignment>');
     lines.push(`      <UID>${a.id}</UID>`);
     lines.push(`      <TaskUID>${a.taskId}</TaskUID>`);
@@ -733,17 +931,6 @@ export function exportProjectToMspXml(project: ProjectData, opts: ExportOptions 
     lines.push('    </Assignment>');
   });
   lines.push('  </Assignments>');
-  if (scheduled.customFields && scheduled.customFields.length > 0) {
-    lines.push('  <GanttPathCustomFields>');
-    scheduled.customFields.slice(0, MAX_CUSTOM_FIELDS).forEach((cf) => {
-      lines.push(
-        `    <CustomField id="${esc(cf.fieldId)}" name="${esc(cf.name)}" type="${esc(cf.fieldType)}" summary="${esc(cf.summaryAction ?? 'none')}">`
-      );
-      lines.push(`      <Formula>${esc(cf.formula)}</Formula>`);
-      lines.push('    </CustomField>');
-    });
-    lines.push('  </GanttPathCustomFields>');
-  }
   lines.push('</Project>');
   return lines.join('\n');
 }
@@ -876,15 +1063,25 @@ export function importMspXmlToProject(xmlText: string): ProjectData | null {
   const startRaw = getText(root, 'StartDate').slice(0, 10) || '2026-01-05';
   const holidays: string[] = [];
 
-  // Parse Calendars (exceptions / holidays)
+  // Parse Calendars (both MSPDI 2007 <Exceptions><Exception> and legacy <WeekDay><DayType>0</DayType>)
   const calsEl = getDirectChild(root, 'Calendars');
   if (calsEl) {
     for (const cEl of getDirectChildren(calsEl, 'Calendar')) {
       const wdaysEl = getDirectChild(cEl, 'WeekDays');
-      if (!wdaysEl) continue;
-      for (const wd of getDirectChildren(wdaysEl, 'WeekDay')) {
-        if (getText(wd, 'DayType') === '0' && getText(wd, 'DayWorking') === '0') {
-          const tp = getDirectChild(wd, 'TimePeriod');
+      if (wdaysEl) {
+        for (const wd of getDirectChildren(wdaysEl, 'WeekDay')) {
+          if (getText(wd, 'DayType') === '0' && getText(wd, 'DayWorking') === '0') {
+            const tp = getDirectChild(wd, 'TimePeriod');
+            const dStr = tp ? getText(tp, 'FromDate').slice(0, 10) : '';
+            if (dStr && !holidays.includes(dStr)) holidays.push(dStr);
+          }
+        }
+      }
+      const excsEl = getDirectChild(cEl, 'Exceptions');
+      if (excsEl) {
+        for (const ex of getDirectChildren(excsEl, 'Exception')) {
+          if (getText(ex, 'DayWorking') === '1') continue;
+          const tp = getDirectChild(ex, 'TimePeriod');
           const dStr = tp ? getText(tp, 'FromDate').slice(0, 10) : '';
           if (dStr && !holidays.includes(dStr)) holidays.push(dStr);
         }
@@ -973,9 +1170,10 @@ export function importMspXmlToProject(xmlText: string): ProjectData | null {
         .filter((a) => a.taskId > 0 && a.resourceId > 0)
     : [];
 
+  const piCustomFields = decodeCfPi(xmlText);
   const cfsEl = getDirectChild(root, 'GanttPathCustomFields');
-  const customFields: CustomFieldDef[] = [];
-  if (cfsEl) {
+  let customFields: CustomFieldDef[] = piCustomFields;
+  if (customFields.length === 0 && cfsEl) {
     for (const el of getDirectChildren(cfsEl, 'CustomField')) {
       if (customFields.length >= MAX_CUSTOM_FIELDS) break;
       const fid = (el.getAttribute('id') ?? '').trim();

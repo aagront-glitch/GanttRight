@@ -53,9 +53,12 @@ def _make_cycle_xml(path: Path) -> Path:
 
 def _make_dangling_xml(path: Path) -> Path:
     proj = Project(title="Dangling Test", start_date=datetime(2026, 3, 2, 8, 0))
-    t1 = Task(id=1, name="Orphan", duration_minutes=480, dependencies=[Dependency(predecessor_id=99, link_type=LinkType.FS)])
-    proj.tasks.append(t1)
-    path.write_text(export_msp_xml(proj), encoding="utf-8")
+    proj.tasks.append(Task(id=1, name="Orphan", duration_minutes=480))
+    xml = export_msp_xml(proj).replace(
+        "    </Task>\n  </Tasks>",
+        "      <PredecessorLink>\n        <PredecessorUID>99</PredecessorUID>\n        <Type>1</Type>\n      </PredecessorLink>\n    </Task>\n  </Tasks>",
+    )
+    path.write_text(xml, encoding="utf-8")
     return path
 
 

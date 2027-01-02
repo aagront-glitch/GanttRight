@@ -141,7 +141,9 @@ class CustomFieldsTests(unittest.TestCase):
             CustomFieldDef("cf2", "Health Label", CustomFieldType.TEXT, 'IIf([% Complete] = 100, "Done", "Active")'),
         ]
         xml = export_msp_xml(p)
-        self.assertIn("GanttPathCustomFields", xml)
+        self.assertNotIn("<GanttPathCustomFields", xml)
+        self.assertIn("<ExtendedAttributes>", xml)
+        self.assertIn("<?ganttpath-custom-fields ", xml)
         loaded = import_msp_xml(xml)
         self.assertEqual(len(loaded.custom_fields), 2)
         self.assertEqual(loaded.custom_fields[0].name, "Risk Flag")

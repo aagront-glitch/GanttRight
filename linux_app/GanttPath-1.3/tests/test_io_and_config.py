@@ -101,6 +101,108 @@ class TestIoAndConfig(unittest.TestCase):
         self.assertEqual(rt2.notes, "Check <xml> & escaping")
         self.assertEqual(reimported.resources[0].resource_type, ResourceType.MATERIAL)
 
+    def test_strict_mspdi_microsoft_project_compatibility(self) -> None:
+        from datetime import date, datetime
+        from ganttcraft.core.custom_fields import CustomFieldDef, CustomFieldType, SummaryRowAction
+        from ganttcraft.core.models import Assignment, Dependency, Task
+
+        raw_xml = (FIXTURES / "sample_msp.xml").read_text(encoding="utf-8")
+        project = import_msp_xml(raw_xml)
+        project.custom_holidays.append(date(2026, 1, 19))
+        project.custom_fields = [
+            CustomFieldDef("cf1", "Risk Level", CustomFieldType.TEXT, '"High"', SummaryRowAction.NONE),
+            CustomFieldDef("cf2", "Score", CustomFieldType.NUMBER, "=[Priority] / 100", SummaryRowAction.SUM),
+            CustomFieldDef("cf3", "Flagged", CustomFieldType.FLAG, "[Priority] > 600", SummaryRowAction.ANY_YES),
+        ]
+        # Inject nasty edge cases MS Project rejects if unguarded:
+        # 1. Control chars in name/notes
+        t2 = project.get_task(2)
+        assert t2 is not None
+        t2.name = "Design\x00 API\x07"
+        t2.notes = "Line1\x0bLine2"
+        # 2. Constrained task missing ConstraintDate + ASAP task with stale ConstraintDate
+        t3 = project.get_task(3)
+        assert t3 is not None
+        t3.constraint_type = ConstraintType.SNET
+        t3.constraint_date = None
+        t2.constraint_type = ConstraintType.ASAP
+        t2.constraint_date = datetime(2026, 1, 10, 9, 0)
+        # 3. OutlineLevel jump (+2) + dangling predecessor + self-link
+        t3.outline_level = 5
+        t3.dependencies.append(Dependency(predecessor_id=999, link_type=LinkType.FS))
+        t3.dependencies.append(Dependency(predecessor_id=3, link_type=LinkType.FS))
+        # 4. Assignment with Cost + dangling assignment
+        project.assignments[0].fixed_cost = 250.0
+        project.assignments.append(Assignment(id=99, task_id=999, resource_id=1, units=1.0))
+
+        exported = export_msp_xml(project)
+        self.assertTrue(exported.startswith('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'))
+        self.assertNotIn("<GanttPathCustomFields", exported)
+        self.assertNotIn("\x00", exported)
+        self.assertNotIn("\x07", exported)
+        self.assertNotIn("\x0b", exported)
+
+        root = ET.fromstring(exported)
+        local = lambda tag: tag.split("}", 1)[1] if "}" in tag else tag  # noqa: E731
+        top_tags = [local(el.tag) for el in root]
+        self.assertEqual(top_tags[-1], "Assignments")
+        self.assertLess(top_tags.index("ExtendedAttributes"), top_tags.index("Calendars"))
+        self.assertLess(top_tags.index("Calendars"), top_tags.index("Tasks"))
+        # Zero unknown top-level tags outside MSPDI 2007 schema
+        allowed_top = {
+            "SaveVersion", "Name", "Title", "Company", "Author", "CreationDate", "LastSaved",
+            "ScheduleFromStart", "StartDate", "FinishDate", "FYStartDate", "CriticalSlackLimit",
+            "CurrencyDigits", "CurrencySymbol", "CalendarUID", "DefaultStartTime", "DefaultFinishTime",
+            "MinutesPerDay", "MinutesPerWeek", "DaysPerMonth", "DefaultTaskType", "DurationFormat",
+            "WorkFormat", "EditableActualCosts", "HonorConstraints", "StatusDate",
+            "ExtendedAttributes", "Calendars", "Tasks", "Resources", "Assignments",
+        }
+        self.assertTrue(set(top_tags).issubset(allowed_top), f"Unexpected top tags: {set(top_tags) - allowed_top}")
+
+        # Holidays exported in MSPDI 2007 <Exceptions><Exception> block (not DayType=0)
+        cal_el = next(el for el in root if local(el.tag) == "Calendars")[0]
+        cal_tags = [local(el.tag) for el in cal_el]
+        self.assertIn("Exceptions", cal_tags)
+        self.assertLess(cal_tags.index("WeekDays"), cal_tags.index("Exceptions"))
+        wdays_el = next(el for el in cal_el if local(el.tag) == "WeekDays")
+        day_types = [next(c.text for c in wd if local(c.tag) == "DayType") for wd in wdays_el]
+        self.assertNotIn("0", day_types)
+
+        # Assignment <Cost> must precede <Units> and <WorkContour>; dangling assignment omitted
+        asns_el = next(el for el in root if local(el.tag) == "Assignments")
+        self.assertEqual(len(list(asns_el)), 2)
+        a0_tags = [local(el.tag) for el in asns_el[0]]
+        self.assertLess(a0_tags.index("Cost"), a0_tags.index("Units"))
+        self.assertLess(a0_tags.index("Units"), a0_tags.index("WorkContour"))
+
+        # Check task guards: OutlineLevel jump clamped, ConstraintDate rules, no dangling/self links,
+        # and ExtendedAttribute placed between PredecessorLink and Baseline
+        tasks_el = next(el for el in root if local(el.tag) == "Tasks")
+        prev_lvl = 0
+        for t_el in list(tasks_el)[1:]:
+            lvl = int(next(c.text for c in t_el if local(c.tag) == "OutlineLevel"))
+            self.assertLessEqual(lvl, prev_lvl + 1)
+            prev_lvl = lvl
+            uid = next(c.text for c in t_el if local(c.tag) == "UID")
+            child_tags = [local(c.tag) for c in t_el]
+            if uid == "2":
+                self.assertNotIn("ConstraintDate", child_tags)
+            if uid == "3":
+                self.assertIn("ConstraintDate", child_tags)
+                preds = [
+                    next(p.text for p in c if local(p.tag) == "PredecessorUID")
+                    for c in t_el if local(c.tag) == "PredecessorLink"
+                ]
+                self.assertNotIn("999", preds)
+                self.assertNotIn("3", preds)
+                self.assertLess(child_tags.index("PredecessorLink"), child_tags.index("ExtendedAttribute"))
+
+        # Full round-trip preserves holidays + all 3 custom fields losslessly
+        reimported = import_msp_xml(exported)
+        self.assertIn(date(2026, 1, 19), reimported.custom_holidays)
+        self.assertEqual(len(reimported.custom_fields), 3)
+        self.assertEqual([cf.name for cf in reimported.custom_fields], ["Risk Level", "Score", "Flagged"])
+
     def test_mpx_fixture_import(self) -> None:
         raw_mpx = (FIXTURES / "sample_legacy.mpx").read_text(encoding="utf-8")
         project = import_mpx_text(raw_mpx)

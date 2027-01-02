@@ -93,7 +93,7 @@ All **8 languages** are bundled inside both the `.zip` archive and the AppImage�
 | Format | Import | Export | Details |
 | :--- | :---: | :---: | :--- |
 | **Microsoft Project (`.mpp`)** | Yes | — | Native zero-Java MPP14+ reader (Project 2010–365). Optional `mpxj` + Java JRE adds legacy Project 98–2007 support. |
-| **MS Project XML (`mspdi_pj12.xsd`)** | Yes | Yes | MS Project 2007 XML schema (`SaveVersion=12`, baselines 0–9, holiday exceptions, ISO-8601 durations, and `<GanttPathCustomFields>` formulas & summary row rollups). |
+| **MS Project XML (`mspdi_pj12.xsd`)** | Yes | Yes | Strict MS Project 2007 XML schema (`SaveVersion=12`, baselines 0–9, `<Exceptions>` holiday exceptions, ISO-8601 durations, standard `<ExtendedAttributes>` custom fields + lossless formula/rollup metadata via XML processing instruction). |
 | **Legacy MPX (`.mpx`)** | Yes | — | Text-delimited records 30, 50, 70, and 75. |
 | **CSV (`.csv`)** | — | Yes | Exports all populated Task Sheet columns including evaluated task custom fields (RFC-4180 escaped, honors configured duration units). |
 | **PDF (`.pdf`)** | — | Yes | Rendered via Qt `QPrinter`. |
